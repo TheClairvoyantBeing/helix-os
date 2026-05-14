@@ -1,0 +1,34 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+env/
+venv/
+ENV/
+
+# Data & CSVs
+inventory_*.csv
+duplicates_*.csv
+classified_*.csv
+move_log_*.csv
+llm_cache.json
+llm_cache_v2.json
+
+# Databases
+kernel.db
+kernel_chroma/
+
+# System / IDE
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# User specific
+output/
+scratch/
+takeout-*/
+*.csv
+*.log
+undo_*.py
