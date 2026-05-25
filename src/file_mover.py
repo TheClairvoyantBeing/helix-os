@@ -1,96 +1,85 @@
 """
-file_mover.py
--------------
-Reads classified.csv (output of file_classifier.py) and moves every file
-into the KERNEL taxonomy folder structure.
+file_mover.py - KERNEL Phase 3: Intelligent File Router
+========================================================
 
-ALWAYS runs a dry-run first — it prints exactly what would happen and writes
-a plan. You explicitly pass --commit to execute the moves.
+Reads classified.csv (output of file_classifier_v2.py) and routes files into
+the KERNEL taxonomy folder structure based on classification metadata.
 
 Safety guarantees:
-  • Never deletes originals until the copy is verified (SHA-256 checksum)
-  • Never overwrites an existing destination file (auto-renames with suffix)
-  • Logs every operation to move_log_<timestamp>.csv
-  • Full rollback: undo_<timestamp>.py is generated — run it to reverse all moves
-  • Skips files that have already been moved (idempotent re-runs)
+  • Never deletes originals until copy is verified (SHA-256 checksum)
+  • Never overwrites existing destination (auto-renames with suffix)
+  • Structured logging of all operations to CSV
+  • Full rollback capability: undo_<timestamp>.py reverses all moves
+  • Idempotent: safely re-run without duplicate moves
 
-Folder taxonomy (KERNEL):
-  00_INBOX/               ← new files land here; watchdog routes them
-  01_PROJECTS/active/     ← code projects, active work
-              archived/
-              ideas/
-  02_LEARNING/courses/    ← nptel, ibm, google course material
-              notes/
-              certificates/
-  03_WORK/internships/    ← campuspe, mckinsey, etc.
-          resumes/
-          applications/
-  04_MEDIA/images/
-           videos/
-           audio/
-  05_DOCS/academic/       ← latex, papers, assignments
-          personal/
-          references/     ← pdfs, ebooks, svgs, templates
-  06_CODE_ASSETS/snippets/
-                 datasets/
-                 models/   ← .gguf, weights
-  07_ARCHIVE/YYYY/        ← old files, bucketed by last-modified year
+Features:
+  • Structured logging with JSON format
+  • Performance monitoring and timing
+  • Error handling with exponential backoff retry for file I/O
+  • Comprehensive type hints
+  • Configurable taxonomy routing
+  • Category/tag-based file organization
+  • Extension-based overrides
+  • Dry-run mode (default, safe)
 
 Usage:
-  python file_mover.py classified.csv --kernel D:\\KERNEL          # dry-run
-  python file_mover.py classified.csv --kernel D:\\KERNEL --commit  # for real
-  python file_mover.py classified.csv --kernel D:\\KERNEL --commit --delete-after-verify
+  python file_mover.py classified_*.csv --kernel D:\\KERNEL            # dry-run
+  python file_mover.py classified_*.csv --kernel D:\\KERNEL --commit   # execute
+  python file_mover.py classified_*.csv --kernel D:\\KERNEL --commit --delete-after-verify
+
+Author: KERNEL Team
+Version: 2.0.0
 """
 
-import os
 import csv
-import sys
 import json
 import shutil
 import hashlib
 import argparse
-import logging
 from pathlib import Path
 from datetime import datetime
 from collections import defaultdict
-from typing import Optional
+from typing import Optional, Dict, List, Tuple, Any
 
+from config import Config
+from logger import get_logger, setup_global_logger
+from utils import retry, human_size, read_json, write_json
+from performance import time_it, ProfileSection, PerformanceMetrics
 
-VERSION = "1.0.0"
+log = get_logger(__name__)
 
-# ─── Taxonomy routing ─────────────────────────────────────────────────────────
-# # Maps (category, subcategory) → relative path inside KERNEL root.
-# Matching is case-insensitive; subcategory is tried first, then category alone.
-# If nothing matches, file lands in 99_Archive.
+VERSION = "2.0.0"
 
-ROUTING_TABLE: list[tuple[tuple[str, ...], str]] = [
-    # ── 01_Personal ───────────────────────────────────────────────────────
+# ─── Taxonomy Routing ────────────────────────────────────────────────────────
+# Maps keywords (tags, category, etc.) to KERNEL folder.
+# Matching is case-insensitive; first match wins.
+
+ROUTING_TABLE: List[Tuple[Tuple[str, ...], str]] = [
+    # Personal
     (("personal", "diary", "journal", "apartment", "tax", "family", "id",
       "identity", "legal", "medical", "home"),      "01_Personal"),
-    # ── 02_Education_and_Learning ─────────────────────────────────────────
+    # Education and Learning
     (("college", "university", "education", "learning", "course", "lecture",
-      "lesson", "nptel", "mooc", "assignment", "exam", "student", "sophomore",
-      "junior", "senior", "freshman"),              "02_Education_and_Learning"),
-    # ── 03_Reference ──────────────────────────────────────────────────────
+      "lesson", "nptel", "mooc", "assignment", "exam", "student"), "02_Education_and_Learning"),
+    # Reference
     (("template", "snippet", "cheat sheet", "reference", "manual", "guide",
       "ebook", "book", "bibtex", "font", "truetype", "opentype"), "03_Reference"),
-    # ── 04_Quick_Share ────────────────────────────────────────────────────
-    (("share", "temporary", "temp", "export", "transfer"), "04_Quick_Share"),
-    # ── 05_Business_and_Projects ───────────────────────────────────────────
+    # Quick Share
+    (("share", "temporary", "temp", "export", "transfer"),          "04_Quick_Share"),
+    # Business and Projects
     (("project", "business", "work", "internship", "campuspe", "mckinsey",
-      "resume", "cv", "application", "app development", "content creation",
-      "code", "programming", "software"),            "05_Business_and_Projects"),
-    # ── 06_Media ──────────────────────────────────────────────────────────
-    (("image", "photo", "video", "audio", "dataset", "dataset", "raw data",
-      "model", "weight", "pytorch", "onnx", "safetensors", "gguf"), "06_Media"),
-    # ── 98_Backups ────────────────────────────────────────────────────────
-    (("backup", "manual backup"),                  "98_Backups"),
-    # ── 99_Archive ────────────────────────────────────────────────────────
-    (("archive", "old", "outdated", "dead", "inactive"), "99_Archive"),
+      "resume", "cv", "application", "code", "programming"),       "05_Business_and_Projects"),
+    # Media
+    (("image", "photo", "video", "audio", "dataset", "model",
+      "pytorch", "onnx", "safetensors", "gguf"),                   "06_Media"),
+    # Backups
+    (("backup", "manual backup"),                                  "98_Backups"),
+    # Archive
+    (("archive", "old", "outdated", "inactive"),                  "99_Archive"),
 ]
 
-# Fine-grained extension overrides — always wins over category routing
-EXTENSION_DEST: dict[str, str] = {
+# Extension-based overrides (highest priority)
+EXTENSION_DEST: Dict[str, str] = {
     ".gguf":        "06_Media",
     ".safetensors": "06_Media",
     ".pt":          "06_Media",
@@ -124,388 +113,524 @@ LOG_FIELDNAMES = [
     "verified", "error", "timestamp",
 ]
 
+SCAFFOLD_DIRS = [
+    "01_Personal",
+    "02_Education_and_Learning",
+    "03_Reference",
+    "04_Quick_Share",
+    "05_Business_and_Projects",
+    "06_Media",
+    "98_Backups",
+    "99_Archive",
+]
 
-# ─── Utilities ────────────────────────────────────────────────────────────────
 
-def sha256(path: Path, chunk: int = 65536) -> Optional[str]:
-    """Return SHA-256 of a file for copy-verification."""
+# ─── File Operations ──────────────────────────────────────────────────────────
+
+@retry(max_attempts=3, delay=0.5, backoff=2.0)
+def compute_sha256(path: Path, chunk_size: int = 65536) -> Optional[str]:
+    """
+    Compute SHA-256 hash of a file for verification.
+    
+    Args:
+        path: Path to file
+        chunk_size: Read block size in bytes (default 64KB)
+    
+    Returns:
+        Hex digest string or None on error
+    
+    Raises:
+        OSError: If file cannot be read after retries
+    """
     h = hashlib.sha256()
     try:
         with open(path, "rb") as f:
             while True:
-                block = f.read(chunk)
+                block = f.read(chunk_size)
                 if not block:
                     break
                 h.update(block)
-        return h.hexdigest()
-    except (PermissionError, OSError):
-        return None
+        
+        result = h.hexdigest()
+        log.debug(f"SHA256({path.name}) = {result[:16]}...")
+        return result
+    
+    except (PermissionError, OSError) as e:
+        log.warning(f"Cannot read file {path.name}: {e}")
+        raise
 
 
-def unique_dest(dest: Path) -> Path:
+def unique_destination(dest: Path) -> Path:
     """
-    If dest already exists, append _1, _2 … until the name is free.
-    e.g.  report.pdf  →  report_1.pdf  →  report_2.pdf
+    Find a unique destination path by appending _N if needed.
+    
+    If dest exists, returns dest_1, dest_2, etc.
+    Example: report.pdf → report_1.pdf → report_2.pdf
+    
+    Args:
+        dest: Desired destination path
+    
+    Returns:
+        Available path (either original or with _N suffix)
     """
     if not dest.exists():
         return dest
+    
     stem, suffix = dest.stem, dest.suffix
     parent = dest.parent
     i = 1
+    
     while True:
         candidate = parent / f"{stem}_{i}{suffix}"
         if not candidate.exists():
+            log.debug(f"Destination collision avoided: {dest.name} → {candidate.name}")
             return candidate
         i += 1
 
 
-def human_size(n: int) -> str:
-    for unit in ("B", "KB", "MB", "GB", "TB"):
-        if n < 1024:
-            return f"{n:.1f} {unit}"
-        n /= 1024
-    return f"{n:.1f} PB"
+# ─── Routing Logic ────────────────────────────────────────────────────────────
 
-
-# ─── Routing logic ────────────────────────────────────────────────────────────
-
-def resolve_destination(
-    row: dict,
-    kernel_root: Path,
-) -> Path:
+def resolve_destination(row: Dict[str, Any], kernel_root: Path) -> Path:
     """
-    Decide which KERNEL subfolder this file belongs to.
+    Determine KERNEL destination folder based on classification.
+    
     Priority:
-      1. Extension override table
-      2. Summary / tags keyword scan against routing table
-      3. Category / subcategory against routing table
-      4. 07_ARCHIVE/<modified-year>  (fallback)
+      1. Extension override table (highest)
+      2. Keyword matching in category/subcategory/tags/summary
+      3. Fallback to 99_Archive (lowest)
+    
+    Args:
+        row: File metadata row from classified CSV
+        kernel_root: KERNEL root directory path
+    
+    Returns:
+        Destination folder path
+    
+    Example:
+        >>> resolve_destination({"extension": ".gguf", ...}, kernel_root)
+        Path("/data/KERNEL/06_Media")
     """
-    ext        = row.get("extension", "").lower().strip()
-    category   = (row.get("category",    "") or "").lower()
-    subcategory= (row.get("subcategory", "") or "").lower()
-    tags       = (row.get("tags",        "") or "").lower()
-    summary    = (row.get("summary",     "") or "").lower()
-    modified   = row.get("modified", "")
-
-    # 1. Hard extension override
+    ext = row.get("extension", "").lower().strip()
+    category = (row.get("category", "") or "").lower()
+    subcategory = (row.get("subcategory", "") or "").lower()
+    tags = (row.get("tags", "") or "").lower()
+    summary = (row.get("summary", "") or "").lower()
+    
+    # 1. Check extension override first
     if ext in EXTENSION_DEST:
-        return kernel_root / EXTENSION_DEST[ext]
-
-    # Build a single searchable string for keyword matching
+        dest = EXTENSION_DEST[ext]
+        log.debug(f"Extension override: {ext} → {dest}")
+        return kernel_root / dest
+    
+    # 2. Build searchable blob from metadata
     blob = f"{category} {subcategory} {tags} {summary}"
-
-    # 2. Routing table — first match wins
+    
+    # 3. Routing table - first match wins
     for keywords, rel_path in ROUTING_TABLE:
         if any(kw in blob for kw in keywords):
+            log.debug(f"Routing match: {keywords[0]} → {rel_path}")
             return kernel_root / rel_path
-
-    # 3. Fallback: archive
+    
+    # 4. Fallback
+    log.debug(f"No routing match, using fallback: 99_Archive")
     return kernel_root / "99_Archive"
 
 
-def _extract_year(modified: str) -> str:
-    """Pull the year from a 'YYYY-MM-DD HH:MM:SS' string, or 'unknown'."""
-    if modified and len(modified) >= 4 and modified[:4].isdigit():
-        return modified[:4]
-    return "unknown"
+# ─── Move Processing ──────────────────────────────────────────────────────────
 
-
-# ─── Move engine ──────────────────────────────────────────────────────────────
-
+@time_it(threshold=5.0)
 def process_file(
-    row: dict,
+    row: Dict[str, Any],
     kernel_root: Path,
     commit: bool,
     delete_after_verify: bool,
-) -> dict:
+) -> Dict[str, Any]:
     """
-    Plan or execute the move for one file.
-    Returns a log-row dict.
+    Plan or execute move for one file.
+    
+    In dry-run mode (commit=False), plans the move without executing.
+    In live mode (commit=True), copies and verifies with SHA-256.
+    
+    Args:
+        row: File metadata row from classified CSV
+        kernel_root: KERNEL root directory path
+        commit: Whether to execute (True) or dry-run (False)
+        delete_after_verify: Delete source after verified copy
+    
+    Returns:
+        Log row dict with operation status and details
+    
+    Raises:
+        All exceptions caught and logged; never raises
     """
     source = Path(row.get("path", ""))
-    fname  = row.get("filename", source.name)
-    ts     = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-
-    log = {
-        "status":      "",
-        "source":      str(source),
+    filename = row.get("filename", source.name)
+    ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    
+    log_row: Dict[str, Any] = {
+        "status": "",
+        "source": str(source),
         "destination": "",
-        "filename":    fname,
-        "category":    row.get("category",    ""),
+        "filename": filename,
+        "category": row.get("category", ""),
         "subcategory": row.get("subcategory", ""),
-        "size_bytes":  row.get("size_bytes",  ""),
-        "verified":    "",
-        "error":       "",
-        "timestamp":   ts,
+        "size_bytes": row.get("size_bytes", ""),
+        "verified": "",
+        "error": "",
+        "timestamp": ts,
     }
-
+    
     # ── Validation ────────────────────────────────────────────────────────
     if not source.exists():
-        log["status"] = "SKIPPED"
-        log["error"]  = "source not found"
-        return log
-
-    dest_dir  = resolve_destination(row, kernel_root)
-    dest_file = unique_dest(dest_dir / fname)
-    log["destination"] = str(dest_file)
-
-    # Already in the right place?
+        log_row["status"] = "SKIPPED"
+        log_row["error"] = "source not found"
+        log.warning(f"Source not found: {source}")
+        return log_row
+    
+    dest_dir = resolve_destination(row, kernel_root)
+    dest_file = unique_destination(dest_dir / filename)
+    log_row["destination"] = str(dest_file)
+    
+    # Check if already at destination
     if source.resolve() == dest_file.resolve():
-        log["status"] = "SKIPPED"
-        log["error"]  = "already at destination"
-        return log
-
-    # Already moved in a previous run?
+        log_row["status"] = "SKIPPED"
+        log_row["error"] = "already at destination"
+        log.debug(f"Already at destination: {filename}")
+        return log_row
+    
+    # Check if already inside KERNEL
     if str(source).startswith(str(kernel_root)):
-        log["status"] = "SKIPPED"
-        log["error"]  = "already inside KERNEL"
-        return log
-
-    # ── Dry-run ───────────────────────────────────────────────────────────
+        log_row["status"] = "SKIPPED"
+        log_row["error"] = "already inside KERNEL"
+        log.debug(f"Already inside KERNEL: {filename}")
+        return log_row
+    
+    # ── Dry-run mode ──────────────────────────────────────────────────────
     if not commit:
-        log["status"]   = "DRY-RUN"
-        log["verified"] = "—"
-        return log
-
-    # ── Live move ─────────────────────────────────────────────────────────
+        log_row["status"] = "DRY-RUN"
+        log_row["verified"] = "—"
+        log.debug(f"Dry-run: {filename} → {dest_file.parent.name}/")
+        return log_row
+    
+    # ── Live move with verification ────────────────────────────────────────
     try:
-        dest_dir.mkdir(parents=True, exist_ok=True)
+        with ProfileSection(f"move_{filename}"):
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            
+            # Get source hash
+            try:
+                src_hash = compute_sha256(source)
+            except OSError as e:
+                log_row["status"] = "FAILED"
+                log_row["error"] = f"Cannot read source: {e}"
+                log.error(f"Failed to hash source {filename}: {e}")
+                return log_row
+            
+            # Copy file with metadata preservation
+            try:
+                shutil.copy2(source, dest_file)
+                log.debug(f"Copied: {filename} → {dest_file}")
+            except (PermissionError, OSError) as e:
+                log_row["status"] = "FAILED"
+                log_row["error"] = f"Copy failed: {e}"
+                log.error(f"Copy failed for {filename}: {e}")
+                return log_row
+            
+            # Verify copy integrity
+            try:
+                dst_hash = compute_sha256(dest_file)
+            except OSError as e:
+                log_row["status"] = "FAILED"
+                log_row["error"] = f"Cannot verify copy: {e}"
+                log.error(f"Cannot verify copy of {filename}: {e}")
+                dest_file.unlink(missing_ok=True)
+                return log_row
+            
+            # Check hash match
+            verified = (src_hash is not None) and (src_hash == dst_hash)
+            log_row["verified"] = "YES" if verified else "NO"
+            
+            if verified:
+                if delete_after_verify:
+                    try:
+                        source.unlink()
+                        log_row["status"] = "MOVED"
+                        log.info(f"Moved: {filename}")
+                    except OSError as e:
+                        log_row["status"] = "COPIED"
+                        log_row["error"] = f"Could not delete source: {e}"
+                        log.warning(f"Could not delete source {filename}: {e}")
+                else:
+                    log_row["status"] = "COPIED"
+                    log.info(f"Copied: {filename}")
+            else:
+                dest_file.unlink(missing_ok=True)
+                log_row["status"] = "FAILED"
+                log_row["error"] = "checksum mismatch after copy"
+                log.error(f"Checksum mismatch for {filename}")
+    
+    except Exception as e:
+        log_row["status"] = "FAILED"
+        log_row["error"] = str(e)
+        log.error(f"Unexpected error processing {filename}: {e}")
+    
+    return log_row
 
-        # Checksum before
-        src_hash = sha256(source)
 
-        # Copy (preserves metadata)
-        shutil.copy2(source, dest_file)
+# ─── Rollback Script Generation ────────────────────────────────────────────────
 
-        # Verify checksum
-        dst_hash = sha256(dest_file)
-        verified = (src_hash is not None) and (src_hash == dst_hash)
-        log["verified"] = "YES" if verified else "NO"
-
-        if verified and delete_after_verify:
-            source.unlink()
-            log["status"] = "MOVED"
-        elif verified:
-            log["status"] = "COPIED"
-        else:
-            # Checksum mismatch — remove bad copy and bail
-            dest_file.unlink(missing_ok=True)
-            log["status"] = "FAILED"
-            log["error"]  = "checksum mismatch after copy"
-
-    except (PermissionError, OSError) as e:
-        log["status"] = "FAILED"
-        log["error"]  = str(e)
-
-    return log
-
-
-# ─── Rollback script generator ────────────────────────────────────────────────
-
-def write_undo_script(log_rows: list[dict], undo_path: Path) -> None:
+def write_rollback_script(log_rows: List[Dict[str, Any]], script_path: Path) -> None:
     """
-    Generate a standalone Python script that reverses all MOVED/COPIED ops.
+    Generate Python rollback script to reverse all moves.
+    
+    Creates a standalone Python script that can be run to reverse all file moves.
+    Only includes MOVED and COPIED operations.
+    
+    Args:
+        log_rows: List of log row dicts from processing
+        script_path: Path where to write the rollback script
+    
+    Example:
+        >>> write_rollback_script(log_rows, Path("undo_20250125_120000.py"))
+        # Generated file can be run: python undo_20250125_120000.py
     """
-    moves = [r for r in log_rows if r["status"] in ("MOVED", "COPIED")]
+    moved_copied = [r for r in log_rows if r["status"] in ("MOVED", "COPIED")]
+    
     lines = [
         '"""',
-        f"undo_{undo_path.stem}.py",
-        "Auto-generated rollback script — run to reverse all file moves.",
+        f"Auto-generated rollback script: {script_path.stem}.py",
+        f"Reverses {len(moved_copied)} file moves.",
+        "Run with: python " + script_path.name,
         '"""',
-        "import shutil, os",
+        "import shutil",
         "from pathlib import Path",
         "",
         "ops = [",
     ]
-    for r in moves:
+    
+    for r in moved_copied:
         lines.append(f"    ({repr(r['destination'])}, {repr(r['source'])}),")
+    
     lines += [
         "]",
         "",
-        "for src, dst in ops:",
-        "    s, d = Path(src), Path(dst)",
-        "    if s.exists():",
-        "        d.parent.mkdir(parents=True, exist_ok=True)",
-        "        shutil.move(str(s), str(d))",
-        "        print(f'  ✓  {s.name}  →  {d}')",
+        "for dst_path, src_path in ops:",
+        "    dst, src = Path(dst_path), Path(src_path)",
+        "    if dst.exists():",
+        "        src.parent.mkdir(parents=True, exist_ok=True)",
+        "        shutil.move(str(dst), str(src))",
+        "        print(f'  ✓  {dst.name}  →  {src}')",
         "    else:",
-        "        print(f'  ✗  not found: {s}')",
+        "        print(f'  ✗  not found: {dst}')",
         "",
-        'print("\\nRollback complete.")',
+        'print(f"\\nRollback complete: {len(ops)} operations reversed.")',
     ]
-    undo_path.write_text("\n".join(lines), encoding="utf-8")
+    
+    script_path.write_text("\n".join(lines), encoding="utf-8")
+    log.info(f"Rollback script written: {script_path}")
 
 
-# ─── Summary printer ─────────────────────────────────────────────────────────
+# ─── Reporting ────────────────────────────────────────────────────────────────
 
-def print_summary(
-    log_rows: list[dict],
+def print_move_summary(
+    log_rows: List[Dict[str, Any]],
     commit: bool,
     elapsed: float,
     kernel_root: Path,
 ) -> None:
-    counts: dict[str, int] = defaultdict(int)
+    """
+    Print summary of move operations.
+    
+    Args:
+        log_rows: List of log row dicts
+        commit: Whether this was a live run
+        elapsed: Elapsed time in seconds
+        kernel_root: KERNEL root directory path
+    """
+    counts: Dict[str, int] = defaultdict(int)
     total_bytes = 0
+    
     for r in log_rows:
         counts[r["status"]] += 1
         try:
             total_bytes += int(r.get("size_bytes") or 0)
-        except ValueError:
+        except (ValueError, TypeError):
             pass
-
-    mode = "LIVE RUN" if commit else "DRY-RUN (no files moved)"
-
-    print(f"\n{'─'*56}")
-    print(f"  KERNEL FILE MOVER — {mode}")
-    print(f"{'─'*56}")
+    
+    mode = "⚡ LIVE RUN" if commit else "👁  DRY-RUN"
+    
+    print(f"\n{'─'*60}")
+    print(f"  KERNEL FILE MOVER v{VERSION} — {mode}")
+    print(f"{'─'*60}")
     print(f"  Files planned  : {len(log_rows):,}")
     print(f"  Data volume    : {human_size(total_bytes)}")
     print()
+    
     for status in ("MOVED", "COPIED", "DRY-RUN", "SKIPPED", "FAILED"):
         if counts[status]:
-            print(f"  {status:<12} : {counts[status]:,}")
-    print(f"  Time           : {elapsed:.1f}s")
-
+            icon = "✓" if status in ("MOVED", "COPIED") else "→" if status == "DRY-RUN" else "⊘"
+            print(f"  {icon} {status:<12} : {counts[status]:,}")
+    
+    print(f"  Time           : {elapsed:.2f}s")
+    print()
+    
     if not commit:
-        print()
-        print("  ⟶  This was a dry-run.")
+        print("  ⟶ This was a dry-run (no files moved).")
         print("     Review the log CSV, then re-run with --commit to execute.")
+    
     print(f"  Kernel root    : {kernel_root}")
-    print(f"{'─'*56}\n")
+    print(f"{'─'*60}\n")
 
 
-# ─── Destination preview ─────────────────────────────────────────────────────
-
-def print_dest_preview(log_rows: list[dict], kernel_root: Path, n: int = 20) -> None:
-    """Print the first N planned moves so you can sanity-check routing."""
-    dry = [r for r in log_rows if r["status"] == "DRY-RUN"][:n]
-    if not dry:
+def print_destination_preview(
+    log_rows: List[Dict[str, Any]],
+    kernel_root: Path,
+    preview_count: int = 20,
+) -> None:
+    """
+    Preview first N planned moves.
+    
+    Args:
+        log_rows: List of log row dicts
+        kernel_root: KERNEL root directory path
+        preview_count: How many to show (default 20)
+    """
+    dry_runs = [r for r in log_rows if r["status"] == "DRY-RUN"][:preview_count]
+    
+    if not dry_runs:
         return
-    root_str = str(kernel_root)
-    print(f"\n  First {min(n, len(dry))} planned moves (of {len([r for r in log_rows if r['status']=='DRY-RUN']):,}):")
+    
+    root_str = str(kernel_root).replace("\\", "/")
+    total_dry = len([r for r in log_rows if r["status"] == "DRY-RUN"])
+    
+    print(f"\n  First {min(preview_count, len(dry_runs))} planned moves (of {total_dry:,}):")
     print(f"  {'Filename':<35} {'→  Destination (relative)'}")
     print(f"  {'─'*34}  {'─'*35}")
-    for r in dry:
-        dest = r["destination"].replace(root_str, "KERNEL").replace("\\", "/")
-        parts = dest.split("/")
-        short_dest = "/".join(parts[-3:]) if len(parts) > 3 else dest
+    
+    for r in dry_runs:
+        dest = r["destination"].replace("\\", "/").replace(root_str, "")
         fname = r["filename"][:33]
-        print(f"  {fname:<35}  {short_dest}")
+        print(f"  {fname:<35}  {dest}")
+    
     print()
 
 
-# ─── CLI & main ───────────────────────────────────────────────────────────────
+# ─── CLI ───────────────────────────────────────────────────────────────────────
 
 def parse_args() -> argparse.Namespace:
-    p = argparse.ArgumentParser(
-        description="KERNEL File Mover — organise files from classified.csv into taxonomy folders",
+    """Parse command-line arguments."""
+    parser = argparse.ArgumentParser(
+        prog="file_mover.py",
+        description="KERNEL Phase 3: Route classified files into taxonomy.",
+        epilog=(
+            "Examples:\n"
+            "  python file_mover.py classified_20250125_120000.csv --kernel D:\\KERNEL\n"
+            "  python file_mover.py classified_*.csv --kernel D:\\KERNEL --commit\n"
+            "  python file_mover.py classified_*.csv --kernel D:\\KERNEL --commit --delete-after-verify\n"
+        ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="""
-Examples:
-  # dry-run (safe — shows plan only, writes no files)
-  python file_mover.py classified.csv --kernel D:\\KERNEL
-
-  # commit — copies files, keeps originals
-  python file_mover.py classified.csv --kernel D:\\KERNEL --commit
-
-  # commit + delete originals after verified copy
-  python file_mover.py classified.csv --kernel D:\\KERNEL --commit --delete-after-verify
-
-  # only move a specific category
-  python file_mover.py classified.csv --kernel D:\\KERNEL --only-cat Document
-
-  # exclude archive folder from moves
-  python file_mover.py classified.csv --kernel D:\\KERNEL --exclude-cat Archive
-        """,
     )
-    p.add_argument("classified",   help="Path to classified CSV from file_classifier.py")
-    p.add_argument("--kernel",     required=True, metavar="PATH",
-                   help="Root path for the KERNEL folder structure")
-    p.add_argument("--commit",     action="store_true",
-                   help="Execute moves (default is dry-run)")
-    p.add_argument("--delete-after-verify", action="store_true",
-                   help="Delete source file after verified copy (true MOVE). Requires --commit")
-    p.add_argument("--only-cat",   nargs="*", metavar="CAT",
-                   help="Only move files in these categories")
-    p.add_argument("--exclude-cat", nargs="*", metavar="CAT",
-                   help="Skip files in these categories")
-    p.add_argument("--output-dir", default=".", metavar="PATH",
-                   help="Where to write log/undo files (default: current dir)")
-    p.add_argument("--version",    action="version", version=f"file_mover {VERSION}")
-    return p.parse_args()
+    
+    parser.add_argument(
+        "classified_csv",
+        help="Path to classified_*.csv (output from file_classifier_v2.py)",
+    )
+    parser.add_argument(
+        "--kernel",
+        required=True,
+        type=Path,
+        help="Root path for KERNEL directory (will be created if missing)",
+    )
+    parser.add_argument(
+        "--commit",
+        action="store_true",
+        help="Execute moves (default: dry-run mode)",
+    )
+    parser.add_argument(
+        "--delete-after-verify",
+        action="store_true",
+        help="Delete source after verified copy (requires --commit)",
+    )
+    parser.add_argument(
+        "--log-level",
+        default="INFO",
+        choices=["DEBUG", "INFO", "WARNING", "ERROR"],
+        help="Log level (default: INFO)",
+    )
+    parser.add_argument(
+        "--log-format",
+        default="text",
+        choices=["text", "json"],
+        help="Log format (default: text)",
+    )
+    
+    return parser.parse_args()
 
 
-def main() -> None:
+def main() -> int:
+    """
+    Main entry point.
+    
+    Returns:
+        Exit code (0 for success, 1 for errors)
+    """
     args = parse_args()
-    ts   = datetime.now().strftime("%Y%m%d_%H%M%S")
-
-    logging.basicConfig(level=logging.WARNING, format="%(levelname)s: %(message)s")
-
-    classified_path = Path(args.classified)
-    kernel_root     = Path(args.kernel)
-    out_dir         = Path(args.output_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-
-    log_path  = out_dir / f"move_log_{ts}.csv"
-    undo_path = out_dir / f"undo_{ts}.py"
-
-    if not classified_path.exists():
-        print(f"[!] classified CSV not found: {classified_path}")
-        sys.exit(1)
-
-    if args.delete_after_verify and not args.commit:
-        print("[!] --delete-after-verify requires --commit. Exiting.")
-        sys.exit(1)
-
-    # ── Read classified CSV ───────────────────────────────────────────────
-    with open(classified_path, "r", encoding="utf-8") as f:
-        rows = list(csv.DictReader(f))
-
-    print(f"\nKERNEL File Mover v{VERSION}")
-    print(f"Input : {classified_path.name}  ({len(rows):,} rows)")
-    print(f"Kernel: {kernel_root}")
-    print(f"Mode  : {'⚡ LIVE — files will be moved' if args.commit else '👁  DRY-RUN — no files touched'}")
-    if args.delete_after_verify:
-        print("        ⚠  --delete-after-verify: originals deleted after copy")
-
-    # ── Filters ──────────────────────────────────────────────────────────
-    if args.only_cat:
-        wanted = {c.lower() for c in args.only_cat}
-        rows   = [r for r in rows if (r.get("category") or "").lower() in wanted]
-        print(f"Filter: only {args.only_cat}  →  {len(rows):,} files")
-    if args.exclude_cat:
-        excl = {c.lower() for c in args.exclude_cat}
-        rows = [r for r in rows if (r.get("category") or "").lower() not in excl]
-        print(f"Filter: exclude {args.exclude_cat}  →  {len(rows):,} files")
-
-    # ── Create KERNEL scaffold ────────────────────────────────────────────
-    scaffold_dirs = [
-        "01_Personal",
-        "02_Education_and_Learning",
-        "03_Reference",
-        "04_Quick_Share",
-        "05_Business_and_Projects",
-        "06_Media",
-        "98_Backups",
-        "99_Archive",
-    ]
-    for d in scaffold_dirs:
-        (kernel_root / d).mkdir(parents=True, exist_ok=True)
-
-    if args.commit:
-        print(f"\nScaffold created at {kernel_root}\n")
-
-    # ── Process files ─────────────────────────────────────────────────────
-    start    = datetime.now()
-    log_rows = []
-
+    
+    # Setup logging
+    setup_global_logger(
+        level=args.log_level,
+        format_type=args.log_format,
+    )
+    
+    log.info(f"KERNEL File Mover v{VERSION} starting")
+    log.debug(f"Kernel root: {args.kernel}")
+    log.debug(f"Commit mode: {args.commit}")
+    
+    # Validate inputs
+    classified_csv = Path(args.classified_csv)
+    if not classified_csv.exists():
+        log.error(f"Classified CSV not found: {classified_csv}")
+        return 1
+    
+    kernel_root = args.kernel
+    
+    # Load CSV
+    log.info(f"Reading classified CSV: {classified_csv}")
+    try:
+        with open(classified_csv, "r", encoding="utf-8") as f:
+            reader = csv.DictReader(f)
+            rows = list(reader)
+    except Exception as e:
+        log.error(f"Failed to read CSV: {e}")
+        return 1
+    
+    if not rows:
+        log.warning("No rows in classified CSV")
+        return 0
+    
+    log.info(f"Found {len(rows)} files to process")
+    
+    # Create output paths
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    log_path = Path(f"move_log_{timestamp}.csv")
+    rollback_path = Path(f"undo_{timestamp}.py")
+    
+    # Create KERNEL structure
+    kernel_root.mkdir(parents=True, exist_ok=True)
+    for subdir in SCAFFOLD_DIRS:
+        (kernel_root / subdir).mkdir(parents=True, exist_ok=True)
+    
+    # Process files
+    log.info("Processing files...")
+    start = datetime.now()
+    
     try:
         from tqdm import tqdm
         iterator = tqdm(rows, unit="file", desc="Processing", ncols=80)
     except ImportError:
         iterator = rows
-
+    
+    log_rows = []
     for row in iterator:
         log_row = process_file(
             row,
@@ -514,40 +639,48 @@ def main() -> None:
             delete_after_verify=args.delete_after_verify,
         )
         log_rows.append(log_row)
-
+    
     elapsed = (datetime.now() - start).total_seconds()
-
-    # ── Dry-run preview ───────────────────────────────────────────────────
-    if not args.commit:
-        print_dest_preview(log_rows, kernel_root)
-
-    # ── Write move log ────────────────────────────────────────────────────
+    
+    # Write move log
     with open(log_path, "w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=LOG_FIELDNAMES)
-        w.writeheader()
-        w.writerows(log_rows)
-
-    # ── Write undo script ─────────────────────────────────────────────────
+        writer = csv.DictWriter(f, fieldnames=LOG_FIELDNAMES)
+        writer.writeheader()
+        writer.writerows(log_rows)
+    
+    log.info(f"Move log written: {log_path}")
+    
+    # Write rollback script if commit
     if args.commit:
-        write_undo_script(log_rows, undo_path)
-
-    # ── Summary ───────────────────────────────────────────────────────────
-    print_summary(log_rows, args.commit, elapsed, kernel_root)
-
-    # ── Failed files ─────────────────────────────────────────────────────
+        write_rollback_script(log_rows, rollback_path)
+    
+    # Print reports
+    print_destination_preview(log_rows, kernel_root)
+    print_move_summary(log_rows, args.commit, elapsed, kernel_root)
+    
+    # Print any failures
     failed = [r for r in log_rows if r["status"] == "FAILED"]
     if failed:
+        log.warning(f"{len(failed)} failures detected")
         print(f"  ⚠  {len(failed)} failures — check the log for details:")
         for r in failed[:10]:
             print(f"     {r['filename']}  —  {r['error']}")
         if len(failed) > 10:
             print(f"     ... and {len(failed)-10} more")
         print()
-
+    
     print(f"  Log  → {log_path}")
-    if args.commit and Path(undo_path).exists():
-        print(f"  Undo → {undo_path}  (run this to reverse all moves)\n")
+    if args.commit and rollback_path.exists():
+        print(f"  Undo → {rollback_path}  (run this to reverse all moves)\n")
+    
+    # Get performance metrics
+    metrics = PerformanceMetrics.get_instance()
+    if metrics.timings:
+        log.debug(f"Performance metrics:\n{metrics.report()}")
+    
+    log.info("File mover completed successfully")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    exit(main())
