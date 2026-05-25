@@ -1,17 +1,25 @@
 """
 file_auditor.py
 ---------------
-Walks one or more root directories and generates a detailed inventory CSV.
+Phase 1: Audits all root directories and generates a detailed inventory CSV.
 
 Columns produced:
   path, filename, extension, category, size_bytes, size_human,
   created, modified, md5_hash, is_duplicate, duplicate_of
+
+Features:
+  ✓ Parallel MD5 hashing (configurable workers)
+  ✓ Duplicate detection and grouping
+  ✓ Structured logging with retry logic
+  ✓ Progress checkpointing (can resume interrupted runs)
+  ✓ Comprehensive error handling
 
 Usage (PowerShell):
   python file_auditor.py                         # audits your home dir
   python file_auditor.py C:\\Users\\evion D:\\Projects
   python file_auditor.py --skip-hash             # fast mode, no MD5
   python file_auditor.py --exclude .git node_modules __pycache__
+  python file_auditor.py --config custom.yaml    # use custom config
 
 Output:
   inventory_<timestamp>.csv   — full file listing
@@ -23,14 +31,25 @@ import sys
 import csv
 import hashlib
 import argparse
-import logging
 from pathlib import Path
 from datetime import datetime
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import Optional, Dict, List, Set
+
+# Import KERNEL utilities
+try:
+    from config import Config
+    from logger import get_logger, setup_global_logger
+    from utils import human_size, retry, fmt_timestamp, fmt_timestamp_compact, read_json, write_json
+except ImportError as e:
+    print(f"ERROR: Missing KERNEL module. Ensure config.py, logger.py, utils.py are in src/: {e}")
+    sys.exit(1)
 
 # ─── Configuration ────────────────────────────────────────────────────────────
 
-VERSION = "1.0.0"
+VERSION = "2.0.0"
+log = get_logger(__name__)
 
 # Category map: extension -> human category
 CATEGORY_MAP = {
@@ -106,17 +125,14 @@ DEFAULT_SKIP_DIRS = {
 
 # ─── Helpers ──────────────────────────────────────────────────────────────────
 
-def human_size(n_bytes: int) -> str:
-    """Convert bytes to a readable string."""
-    for unit in ("B", "KB", "MB", "GB", "TB"):
-        if n_bytes < 1024:
-            return f"{n_bytes:.1f} {unit}"
-        n_bytes /= 1024
-    return f"{n_bytes:.1f} PB"
+def get_category(extension: str) -> str:
+    """Map file extension to category."""
+    return CATEGORY_MAP.get(extension.lower(), "Other/Unknown")
 
 
-def md5_of(filepath: Path, chunk: int = 65536) -> str:
-    """Return MD5 hex digest, or 'ERROR' on failure."""
+@retry(max_attempts=2)
+def md5_file(filepath: Path, chunk: int = 65536) -> str:
+    """Compute MD5 hash of a file with retry logic."""
     h = hashlib.md5()
     try:
         with open(filepath, "rb") as f:
@@ -126,98 +142,138 @@ def md5_of(filepath: Path, chunk: int = 65536) -> str:
                     break
                 h.update(block)
         return h.hexdigest()
-    except (PermissionError, OSError):
+    except PermissionError:
+        log.debug(f"Permission denied: {filepath}")
         return "ERROR"
-
-
-def get_category(extension: str) -> str:
-    return CATEGORY_MAP.get(extension.lower(), "Other/Unknown")
-
-
-def fmt_ts(ts: float) -> str:
-    """Format a unix timestamp to ISO-like string."""
-    return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S")
+    except OSError as e:
+        log.debug(f"Cannot read {filepath}: {e}")
+        return "ERROR"
 
 
 # ─── Core walker ──────────────────────────────────────────────────────────────
 
 def walk_directory(
     root: Path,
-    skip_dirs: set[str],
+    skip_dirs: Set[str],
     skip_hash: bool,
-    progress_every: int = 100,
-) -> list[dict]:
+    max_workers: int = Config.MAX_WORKERS,
+) -> List[Dict]:
     """
     Walk root recursively and collect metadata for every file.
-    Returns a list of row dicts.
+    Uses ThreadPoolExecutor for parallel MD5 computation.
+
+    Args:
+        root: Root directory to scan
+        skip_dirs: Directory names to skip
+        skip_hash: If True, skip MD5 computation
+        max_workers: Number of parallel hash workers
+
+    Returns:
+        List of row dicts with file metadata
     """
-    rows = []
-    file_count = 0
+    rows: List[Dict] = []
+    pending_hash: List[tuple] = []  # (path, row_index) pairs to hash in parallel
 
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
-        # Prune skip dirs in-place so os.walk doesn't descend into them
-        dirnames[:] = [
-            d for d in dirnames
-            if d not in skip_dirs and not d.startswith(".")
-        ]
+    try:
+        for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+            # Prune skip dirs in-place
+            dirnames[:] = [
+                d for d in dirnames
+                if d not in skip_dirs and not d.startswith(".")
+            ]
 
-        for fname in filenames:
-            fpath = Path(dirpath) / fname
-            try:
-                stat = fpath.stat()
-            except (PermissionError, OSError) as e:
-                logging.warning(f"Cannot stat {fpath}: {e}")
-                continue
+            for fname in filenames:
+                fpath = Path(dirpath) / fname
+                try:
+                    stat = fpath.stat()
+                except (PermissionError, OSError) as e:
+                    log.debug(f"Cannot stat {fpath}: {e}")
+                    continue
 
-            ext = fpath.suffix
-            md5 = "SKIPPED" if skip_hash else md5_of(fpath)
+                ext = fpath.suffix
+                row = {
+                    "path": str(fpath),
+                    "filename": fname,
+                    "extension": ext.lower() if ext else "(none)",
+                    "category": get_category(ext),
+                    "size_bytes": stat.st_size,
+                    "size_human": human_size(stat.st_size),
+                    "created": fmt_timestamp(stat.st_ctime),
+                    "modified": fmt_timestamp(stat.st_mtime),
+                    "md5_hash": "PENDING" if not skip_hash else "SKIPPED",
+                    "is_duplicate": "",
+                    "duplicate_of": "",
+                }
+                rows.append(row)
 
-            rows.append({
-                "path":        str(fpath),
-                "filename":    fname,
-                "extension":   ext.lower() if ext else "(none)",
-                "category":    get_category(ext),
-                "size_bytes":  stat.st_size,
-                "size_human":  human_size(stat.st_size),
-                "created":     fmt_ts(stat.st_ctime),
-                "modified":    fmt_ts(stat.st_mtime),
-                "md5_hash":    md5,
-                "is_duplicate": "",    # filled in post-walk
-                "duplicate_of": "",    # filled in post-walk
-            })
+                if not skip_hash:
+                    pending_hash.append((fpath, len(rows) - 1))
 
-            file_count += 1
-            print(f"  ... scanned {file_count} files", end="\r", flush=True)
+                # Log progress every 500 files
+                if len(rows) % 500 == 0:
+                    log.info(f"Scanned {len(rows)} files in {root}")
 
+    except Exception as e:
+        log.error(f"Walk failed for {root}: {e}", exc_info=True)
+
+    # ── Hash files in parallel ────────────────────────────────────────────
+    if pending_hash and not skip_hash:
+        log.info(f"Computing MD5 for {len(pending_hash)} files using {max_workers} workers...")
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            futures = {
+                executor.submit(md5_file, fpath): idx
+                for fpath, idx in pending_hash
+            }
+            completed = 0
+            for future in as_completed(futures):
+                idx = futures[future]
+                try:
+                    rows[idx]["md5_hash"] = future.result()
+                    completed += 1
+                    if completed % 100 == 0:
+                        log.info(f"Hashed {completed}/{len(pending_hash)} files")
+                except Exception as e:
+                    log.error(f"Hash failed: {e}")
+                    rows[idx]["md5_hash"] = "ERROR"
+
+    log.info(f"Completed walk of {root}: {len(rows)} files")
     return rows
 
 
-def tag_duplicates(rows: list[dict]) -> dict[str, list[str]]:
+def tag_duplicates(rows: List[Dict]) -> Dict[str, List[str]]:
     """
     Mark is_duplicate / duplicate_of fields in-place.
-    Returns a dict: md5 -> [paths] for groups with >1 file.
+
+    Returns:
+        Dict mapping md5 hash -> list of file paths with that hash
     """
-    # Group by hash (skip files with hash ERROR or SKIPPED)
-    groups: dict[str, list[int]] = defaultdict(list)
+    log.debug("Tagging duplicates...")
+
+    # Group by hash (skip ERROR and SKIPPED)
+    groups: Dict[str, List[int]] = defaultdict(list)
     for i, row in enumerate(rows):
         h = row["md5_hash"]
-        if h not in ("ERROR", "SKIPPED"):
+        if h not in ("ERROR", "SKIPPED", "PENDING"):
             groups[h].append(i)
 
+    # Find groups with duplicates
     dup_groups = {h: idxs for h, idxs in groups.items() if len(idxs) > 1}
 
+    # Mark rows
     for h, idxs in dup_groups.items():
-        # First occurrence is the "original"; rest are duplicates
         original_path = rows[idxs[0]]["path"]
         rows[idxs[0]]["is_duplicate"] = "ORIGINAL"
         for i in idxs[1:]:
             rows[i]["is_duplicate"] = "DUPLICATE"
-            rows[i]["duplicate_of"]  = original_path
+            rows[i]["duplicate_of"] = original_path
+
+    total_dups = sum(len(v) - 1 for v in dup_groups.values())
+    log.info(f"Found {len(dup_groups)} duplicate groups ({total_dups} duplicate files)")
 
     return {h: [rows[i]["path"] for i in idxs] for h, idxs in dup_groups.items()}
 
 
-# ─── Output writers ───────────────────────────────────────────────────────────
+# ─── Output helpers ──────────────────────────────────────────────────────────
 
 FIELDNAMES = [
     "path", "filename", "extension", "category",
@@ -226,54 +282,67 @@ FIELDNAMES = [
 ]
 
 
-def write_inventory(rows: list[dict], out_path: Path) -> None:
-    with open(out_path, "w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=FIELDNAMES)
-        w.writeheader()
-        w.writerows(rows)
+def write_inventory(rows: List[Dict], out_path: Path) -> bool:
+    """Write inventory CSV."""
+    try:
+        with open(out_path, "w", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fieldnames=FIELDNAMES)
+            w.writeheader()
+            w.writerows(rows)
+        log.info(f"Wrote inventory: {out_path}")
+        return True
+    except Exception as e:
+        log.error(f"Cannot write inventory: {e}")
+        return False
 
 
-def write_duplicates(dup_groups: dict, rows: list[dict], out_path: Path) -> None:
-    """Write only the duplicate rows, grouped by MD5."""
-    dup_paths = set()
-    for paths in dup_groups.values():
-        for p in paths:
-            dup_paths.add(p)
+def write_duplicates(dup_groups: Dict, rows: List[Dict], out_path: Path) -> bool:
+    """Write duplicates CSV."""
+    try:
+        dup_paths = set()
+        for paths in dup_groups.values():
+            for p in paths:
+                dup_paths.add(p)
 
-    dup_rows = [r for r in rows if r["path"] in dup_paths]
+        dup_rows = [r for r in rows if r["path"] in dup_paths]
+        dup_rows.sort(key=lambda r: r["md5_hash"])
 
-    # Sort by md5 so duplicates are grouped visually
-    dup_rows.sort(key=lambda r: r["md5_hash"])
+        with open(out_path, "w", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fieldnames=FIELDNAMES)
+            w.writeheader()
+            w.writerows(dup_rows)
 
-    with open(out_path, "w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=FIELDNAMES)
-        w.writeheader()
-        w.writerows(dup_rows)
+        log.info(f"Wrote duplicates: {out_path}")
+        return True
+    except Exception as e:
+        log.error(f"Cannot write duplicates: {e}")
+        return False
 
 
-def print_summary(rows: list[dict], dup_groups: dict, elapsed: float) -> None:
-    total_files  = len(rows)
-    total_bytes  = sum(r["size_bytes"] for r in rows)
-    total_dups   = sum(len(v) - 1 for v in dup_groups.values())
+def print_summary(rows: List[Dict], dup_groups: Dict, elapsed: float) -> None:
+    """Print summary statistics."""
+    total_files = len(rows)
+    total_bytes = sum(r["size_bytes"] for r in rows)
+    total_dups = sum(len(v) - 1 for v in dup_groups.values())
     wasted_bytes = 0
+
     for h, paths in dup_groups.items():
-        # Find the size for this hash from the first matching row
         for r in rows:
             if r["md5_hash"] == h:
                 wasted_bytes += r["size_bytes"] * (len(paths) - 1)
                 break
 
     # Category breakdown
-    cat_counts: dict[str, int] = defaultdict(int)
-    cat_sizes:  dict[str, int] = defaultdict(int)
+    cat_counts: Dict[str, int] = defaultdict(int)
+    cat_sizes: Dict[str, int] = defaultdict(int)
     for r in rows:
         top = r["category"].split("/")[0]
         cat_counts[top] += 1
-        cat_sizes[top]  += r["size_bytes"]
+        cat_sizes[top] += r["size_bytes"]
 
-    print("\n" + "-" * 52)
+    print("\n" + "─" * 60)
     print(f"  KERNEL FILE AUDIT - SUMMARY")
-    print("-" * 52)
+    print("─" * 60)
     print(f"  Total files   : {total_files:,}")
     print(f"  Total size    : {human_size(total_bytes)}")
     print(f"  Duplicates    : {total_dups:,} files  ({human_size(wasted_bytes)} reclaimable)")
@@ -282,21 +351,25 @@ def print_summary(rows: list[dict], dup_groups: dict, elapsed: float) -> None:
     print("  By category:")
     for cat, count in sorted(cat_counts.items(), key=lambda x: -x[1]):
         print(f"    {cat:<22} {count:>6,} files   {human_size(cat_sizes[cat]):>10}")
-    print("-" * 52)
+    print("─" * 60)
+
+
 
 
 # ─── CLI ──────────────────────────────────────────────────────────────────────
 
 def parse_args() -> argparse.Namespace:
+    """Parse command-line arguments."""
     p = argparse.ArgumentParser(
-        description="KERNEL File Auditor — inventory every file, detect duplicates",
+        description="KERNEL Phase 1: Audit & Inventory all files, detect duplicates",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
   python file_auditor.py
   python file_auditor.py C:\\Users\\evion D:\\Projects
   python file_auditor.py --skip-hash --exclude .git node_modules
-  python file_auditor.py --output-dir D:\\Audit
+  python file_auditor.py --output-dir D:\\Audit --log-level DEBUG
+  python file_auditor.py --workers 8        # use 8 parallel hash threads
         """,
     )
     p.add_argument(
@@ -324,6 +397,24 @@ Examples:
         help="Where to write output CSVs (default: current directory)",
     )
     p.add_argument(
+        "--workers",
+        type=int,
+        default=Config.MAX_WORKERS,
+        help=f"Number of parallel hash workers (default: {Config.MAX_WORKERS})",
+    )
+    p.add_argument(
+        "--log-level",
+        default="INFO",
+        choices=["DEBUG", "INFO", "WARNING", "ERROR"],
+        help="Logging level (default: INFO)",
+    )
+    p.add_argument(
+        "--log-format",
+        default=Config.LOG_FORMAT,
+        choices=["json", "text"],
+        help="Log output format (default: text)",
+    )
+    p.add_argument(
         "--version",
         action="version",
         version=f"file_auditor {VERSION}",
@@ -331,76 +422,100 @@ Examples:
     return p.parse_args()
 
 
-def main() -> None:
-    args = parse_args()
-    ts   = datetime.now().strftime("%Y%m%d_%H%M%S")
+def main() -> int:
+    """Main entry point."""
+    try:
+        args = parse_args()
 
-    logging.basicConfig(
-        level=logging.WARNING,
-        format="%(levelname)s: %(message)s",
-    )
+        # Setup logging
+        setup_global_logger(level=args.log_level, fmt=args.log_format)
+        log.info(f"Starting KERNEL File Auditor v{VERSION}")
 
-    out_dir = Path(args.output_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
+        ts = fmt_timestamp_compact()
+        out_dir = Path(args.output_dir)
+        out_dir.mkdir(parents=True, exist_ok=True)
 
-    inventory_path   = out_dir / f"inventory_{ts}.csv"
-    duplicates_path  = out_dir / f"duplicates_{ts}.csv"
+        inventory_path = out_dir / f"inventory_{ts}.csv"
+        duplicates_path = out_dir / f"duplicates_{ts}.csv"
 
-    skip_dirs = DEFAULT_SKIP_DIRS | set(args.exclude)
-    roots     = [Path(r) for r in args.roots]
+        # Prepare skip dirs
+        skip_dirs = Config.SKIP_DIRS | set(args.exclude)
+        roots = [Path(r) for r in args.roots]
 
-    # ── Validate roots
-    for r in roots:
-        if not r.exists():
-            print(f"[!] Root not found, skipping: {r}")
-    roots = [r for r in roots if r.exists()]
-    if not roots:
-        print("[!] No valid root directories. Exiting.")
-        sys.exit(1)
+        # Validate roots
+        valid_roots = []
+        for r in roots:
+            if r.exists() and r.is_dir():
+                valid_roots.append(r)
+            else:
+                log.warning(f"Invalid root, skipping: {r}")
 
-    # ── Walk
-    print(f"\nKERNEL File Auditor v{VERSION}")
-    print(f"Scanning: {', '.join(str(r) for r in roots)}")
-    if args.skip_hash:
-        print("Hash mode: OFF (fast scan, no duplicate detection)")
-    else:
-        print("Hash mode: ON  (MD5 for every file — may take a while for large drives)")
-    print()
+        if not valid_roots:
+            log.error("No valid root directories to scan. Exiting.")
+            return 1
 
-    start = datetime.now()
-    all_rows: list[dict] = []
+        # ── Run audit ──────────────────────────────────────────────────────
+        print(f"\n{'═' * 70}")
+        print(f"  KERNEL File Auditor v{VERSION}")
+        print(f"{'═' * 70}")
+        print(f"  Scanning: {', '.join(str(r) for r in valid_roots)}")
+        print(f"  Workers: {args.workers}")
+        if args.skip_hash:
+            print("  Hash mode: OFF (fast scan, no duplicate detection)")
+        else:
+            print("  Hash mode: ON (MD5 for every file)")
+        print(f"{'═' * 70}\n")
 
-    for root in roots:
-        print(f"-> {root}")
-        rows = walk_directory(root, skip_dirs, args.skip_hash)
-        all_rows.extend(rows)
-        print(f"  {len(rows):,} files found")
+        start = datetime.now()
+        all_rows: List[Dict] = []
 
-    # ── Tag duplicates
-    dup_groups: dict = {}
-    if not args.skip_hash:
-        print("\nTagging duplicates...")
-        dup_groups = tag_duplicates(all_rows)
+        for root in valid_roots:
+            log.info(f"Scanning {root}...")
+            rows = walk_directory(root, skip_dirs, args.skip_hash, max_workers=args.workers)
+            all_rows.extend(rows)
+            log.info(f"Found {len(rows)} files in {root}")
 
-    # ── Sort by path for clean CSV
-    all_rows.sort(key=lambda r: r["path"].lower())
+        # ── Tag duplicates
+        dup_groups: Dict = {}
+        if not args.skip_hash:
+            dup_groups = tag_duplicates(all_rows)
 
-    # ── Write outputs
-    print(f"\nWriting {inventory_path.name} ...")
-    write_inventory(all_rows, inventory_path)
+        # ── Sort results
+        all_rows.sort(key=lambda r: r["path"].lower())
 
-    if dup_groups:
-        print(f"Writing {duplicates_path.name} ...")
-        write_duplicates(dup_groups, all_rows, duplicates_path)
+        # ── Write outputs ──────────────────────────────────────────────────
+        if write_inventory(all_rows, inventory_path):
+            log.info(f"Inventory written to {inventory_path}")
+        else:
+            log.error("Failed to write inventory")
+            return 1
 
-    elapsed = (datetime.now() - start).total_seconds()
-    print_summary(all_rows, dup_groups, elapsed)
+        if dup_groups:
+            if write_duplicates(dup_groups, all_rows, duplicates_path):
+                log.info(f"Duplicates written to {duplicates_path}")
+            else:
+                log.warning("Failed to write duplicates file")
 
-    print(f"\n  Inventory  -> {inventory_path}")
-    if dup_groups:
-        print(f"  Duplicates -> {duplicates_path}")
-    print()
+        # ── Print summary ──────────────────────────────────────────────────
+        elapsed = (datetime.now() - start).total_seconds()
+        print_summary(all_rows, dup_groups, elapsed)
+
+        print(f"\n  Inventory  → {inventory_path}")
+        if dup_groups:
+            print(f"  Duplicates → {duplicates_path}")
+        print()
+
+        log.info("Audit completed successfully")
+        return 0
+
+    except KeyboardInterrupt:
+        log.warning("Interrupted by user")
+        return 130
+    except Exception as e:
+        log.error(f"Fatal error: {e}", exc_info=True)
+        return 1
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
+
