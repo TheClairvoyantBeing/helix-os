@@ -127,7 +127,7 @@ SCAFFOLD_DIRS = [
 
 # ─── File Operations ──────────────────────────────────────────────────────────
 
-@retry(max_attempts=3, delay=0.5, backoff=2.0)
+@retry(max_attempts=3, backoff=2.0)
 def compute_sha256(path: Path, chunk_size: int = 65536) -> Optional[str]:
     """
     Compute SHA-256 hash of a file for verification.
