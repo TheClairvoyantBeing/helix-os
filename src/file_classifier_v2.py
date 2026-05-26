@@ -76,7 +76,7 @@ AUDIO_EXTS = {".mp3", ".wav", ".flac", ".aac", ".ogg", ".m4a", ".wma", ".mka"}
 # ─── Text Extraction ──────────────────────────────────────────────────────────
 
 @time_it(threshold=2.0)
-def extract_text_pdf(path: Path, max_chars: int = Config.TEXT_PREVIEW) -> str:
+def extract_text_pdf(path: Path, max_chars: int = Config.TEXT_PREVIEW_CHARS) -> str:
     """Extract text from PDF files using PyMuPDF."""
     if not HAS_PYMUPDF:
         log.debug(f"PyMuPDF not available: {path.name}")
@@ -103,7 +103,7 @@ def extract_text_pdf(path: Path, max_chars: int = Config.TEXT_PREVIEW) -> str:
 
 
 @time_it(threshold=1.5)
-def extract_text_docx(path: Path, max_chars: int = Config.TEXT_PREVIEW) -> str:
+def extract_text_docx(path: Path, max_chars: int = Config.TEXT_PREVIEW_CHARS) -> str:
     """Extract text from DOCX files."""
     if not HAS_DOCX:
         log.debug(f"python-docx not available: {path.name}")
@@ -121,7 +121,7 @@ def extract_text_docx(path: Path, max_chars: int = Config.TEXT_PREVIEW) -> str:
 
 
 @time_it(threshold=1.0)
-def extract_text_plain(path: Path, max_chars: int = Config.TEXT_PREVIEW) -> str:
+def extract_text_plain(path: Path, max_chars: int = Config.TEXT_PREVIEW_CHARS) -> str:
     """Extract text from plain text files with encoding detection."""
     for encoding in ("utf-8", "latin-1", "cp1252"):
         try:
@@ -139,7 +139,7 @@ def extract_text_plain(path: Path, max_chars: int = Config.TEXT_PREVIEW) -> str:
 
 
 @time_it(threshold=1.5)
-def extract_text_pptx(path: Path, max_chars: int = Config.TEXT_PREVIEW) -> str:
+def extract_text_pptx(path: Path, max_chars: int = Config.TEXT_PREVIEW_CHARS) -> str:
     """Extract text from PowerPoint presentations."""
     if not HAS_PPTX:
         log.debug(f"python-pptx not available: {path.name}")
@@ -288,16 +288,16 @@ def analyze_data_file(path: Path) -> str:
 
 # ─── Ollama Interface ──────────────────────────────────────────────────────────
 
-@retry(max_attempts=3, delay=1.0, backoff=2.0)
+@retry(max_attempts=3, backoff=2.0)
 def call_ollama(
     prompt: str,
     images: Optional[List[str]] = None,
-    model: str = Config.DEFAULT_MODEL,
-    timeout: int = Config.LLM_TIMEOUT
+    model: str = Config.OLLAMA_MODEL,
+    timeout: int = Config.OLLAMA_TIMEOUT
 ) -> Optional[Dict[str, Any]]:
     """Call Ollama API with error handling and retry logic."""
     payload = {
-        "model": Config.VISION_MODEL if images else model,
+        "model": Config.OLLAMA_VISION_MODEL if images else model,
         "prompt": prompt,
         "stream": False,
         "format": "json",
@@ -423,7 +423,7 @@ def classify_row(
                 text = extract_text(path, ext)
                 if len(text) > 40:
                     result = call_ollama(
-                        PROMPT_DOC.format(filename=filename, text=text[:Config.TEXT_PREVIEW]),
+                        PROMPT_DOC.format(filename=filename, text=text[:Config.TEXT_PREVIEW_CHARS]),
                         model=model
                     )
                     row['intelligence_level'] = "text-analysis"
@@ -500,7 +500,7 @@ def classify_row(
     return row
 
 
-@retry(max_attempts=3, delay=1.0)
+@retry(max_attempts=3)
 def check_vision_availability(model: str) -> bool:
     """Check if vision model is available in Ollama."""
     try:
@@ -533,8 +533,8 @@ def main() -> None:
     )
     
     parser.add_argument("inventory", help="Path to inventory CSV file")
-    parser.add_argument("--model", default=Config.DEFAULT_MODEL, help="Text LLM model name")
-    parser.add_argument("--vision", default=Config.VISION_MODEL, help="Vision model name")
+    parser.add_argument("--model", default=Config.OLLAMA_MODEL, help="Text LLM model name")
+    parser.add_argument("--vision", default=Config.OLLAMA_VISION_MODEL, help="Vision model name")
     parser.add_argument("--output", default=None, help="Output CSV path")
     parser.add_argument("--workers", type=int, default=1, help="Number of worker threads")
     parser.add_argument("--log-level", default="INFO", choices=["DEBUG", "INFO", "WARNING", "ERROR"])
