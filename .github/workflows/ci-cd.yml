@@ -100,6 +100,8 @@ jobs:
       run: |
         echo "Documentation build would go here"
         echo "Using ARCHITECTURE.md, DEPLOYMENT.md, CONTRIBUTING.md"
+        mkdir -p docs
+        echo "# Documentation" > docs/index.md
 
     - name: Deploy to GitHub Pages
       uses: peaceiris/actions-gh-pages@v4

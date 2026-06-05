@@ -14,7 +14,6 @@ openmim==0.3.9            # For model installation
 # ─── Data & Indexing ────────────────────────────────────────────────────
 pandas==2.1.3             # Data analysis (CSV/Excel sampling)
 chromadb==0.4.14          # Vector database for semantic search
-sqlite3                   # Built-in: full-text search indexing
 
 # ─── Audio Processing ──────────────────────────────────────────────────
 faster-whisper==0.10.0    # Speech-to-text (audio transcription)
