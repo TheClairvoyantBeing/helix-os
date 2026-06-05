@@ -1,0 +1,7 @@
+# Optional KERNEL dependencies with heavy build requirements
+# Install with: pip install -r requirements.txt -r requirements-optional.txt
+
+# ─── Computer Vision & Audio (Heavy Build Dependencies) ──────────────────
+opencv-python==4.8.1.78   # Video frame extraction (requires FFmpeg)
+faster-whisper==0.10.0    # Speech-to-text (requires PyAV and FFmpeg)
+openmim==0.3.9            # For model installation
