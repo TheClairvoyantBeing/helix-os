@@ -4,7 +4,7 @@
 # ─── Text & Document Processing ──────────────────────────────────────────
 pymupdf==1.23.8           # PDF text extraction
 python-docx==0.8.11       # Word document processing
-openpyxl==3.10.10         # Excel spreadsheets
+openpyxl==3.1.5           # Excel spreadsheets
 
 # ─── Computer Vision & Image Processing ──────────────────────────────────
 Pillow==10.1.0            # Image manipulation
