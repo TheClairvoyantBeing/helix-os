@@ -61,3 +61,10 @@ BRAINSTORMING_AND_IMPLEMENTATION_PLAN.md
 
 *.db
 
+
+# Standard repository hygiene
+out/
+target/
+coverage/
+htmlcov/
+reviews.md
