@@ -50,8 +50,9 @@ jobs:
         mypy src/ --ignore-missing-imports
       continue-on-error: true
 
-    - name: Run pytest
+    - name: Run Tests
       run: |
+        python -m unittest tests/test_organiser_hardened.py
         pytest tests/ -v --tb=short --cov=src --cov-report=xml
 
     - name: Upload coverage to Codecov
