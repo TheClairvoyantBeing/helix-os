@@ -127,3 +127,11 @@ download_backup/
 ehthumbs.db
 desktop.ini
 
+
+# Standard repository hygiene
+node_modules/
+out/
+target/
+coverage/
+.env.*
+reviews.md
