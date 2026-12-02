@@ -27,3 +27,7 @@ env/
 .env
 .env.*
 reviews.md
+helix/db/
+*.db
+*.db-wal
+*.db-shm
