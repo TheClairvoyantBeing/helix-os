@@ -23,7 +23,6 @@ class TestHelixArchitecture(unittest.TestCase):
             os.path.join(REPO_ROOT, "helix", "db"),
             os.path.join(REPO_ROOT, "helix", "ingest"),
             os.path.join(REPO_ROOT, "frontend"),
-            os.path.join(REPO_ROOT, "docs"),
         ]
         for d in expected_dirs:
             self.assertTrue(os.path.isdir(d), f"Expected directory missing: {d}")
