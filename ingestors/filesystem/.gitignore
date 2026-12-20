@@ -1,0 +1,137 @@
+# ─── Python ───────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+pip-wheel-metadata/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# ─── Virtual Environments ─────────────────────────────────────────────────────
+.venv/
+env/
+venv/
+ENV/
+env.bak/
+venv.bak/
+.env
+.env.local
+
+# ─── IDE & Editors ────────────────────────────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+*.sublime-project
+*.sublime-workspace
+*.code-workspace
+
+# ─── Project-Specific: Data Files ─────────────────────────────────────────────
+inventory_*.csv
+duplicates_*.csv
+classified_*.csv
+classified_v2_*.csv
+move_log_*.csv
+undo_*.py
+llm_cache.json
+llm_cache_v2.json
+
+# ─── Project-Specific: Database & Search ──────────────────────────────────────
+kernel.db
+kernel.db-*
+kernel_chroma/
+kernel_chroma_backup/
+*.db
+*.db-journal
+*.db-wal
+
+# ─── Project-Specific: Output & Logs ──────────────────────────────────────────
+kernel.log
+kernel*.log
+*.log
+logs/
+output/
+scratch/
+temp/
+tmp/
+KERNEL/  # Main organized folder (large, not versioned)
+
+# ─── Project-Specific: Build & Distribution ───────────────────────────────────
+dist/
+build/
+kernel.spec
+*.spec
+*.whl
+*.tar.gz
+*.zip
+*.exe
+*.msi
+dist-windows/
+release/
+
+# ─── Project-Specific: Credentials & Secrets ──────────────────────────────────
+.credentials
+.secrets
+*.key
+*.pem
+config.local.yml
+config.local.yaml
+
+# ─── System Files ─────────────────────────────────────────────────────────────
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+.hypothesis/
+*.cover
+*.profile
+
+# ─── Testing & Coverage ───────────────────────────────────────────────────────
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+*.cover
+.hypothesis/
+
+# ─── User-Specific ────────────────────────────────────────────────────────────
+takeout-*/
+user_data/
+personal/
+download_backup/
+
+# ─── OS Temporary Files ───────────────────────────────────────────────────────
+.AppleDouble
+.LSOverride
+._*
+.apdisk
+ehthumbs.db
+desktop.ini
+
+
+# Standard repository hygiene
+node_modules/
+out/
+target/
+coverage/
+.env.*
+reviews.md
