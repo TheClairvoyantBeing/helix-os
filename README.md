@@ -1,4 +1,4 @@
-# theHelixProtocol 🧬
+# Helix OS
 
 > **A local-first Personal Intelligence OS — index your files, chat with your data, and build a knowledge graph, all running privately on your machine.**
 
@@ -157,3 +157,7 @@ poetry run pytest tests/ -v
 ## 📄 License
 
 This project is licensed under the MIT License — see the [LICENSE](LICENSE) file for details.
+
+## Repository Lineage
+
+Canonical local-first personal intelligence & hybrid search repository, superseding `synapse` (`legacy/synapse/`), `OmniRecall`, `kernel-organiser` (`ingestors/filesystem/`), and `obsidian-backup` (`tools/obsidian_backup/`, code-only import excluding vault metadata).
