@@ -7,7 +7,7 @@ python-docx==0.8.11       # Word document processing
 openpyxl==3.1.5           # Excel spreadsheets
 
 # ─── Image Processing ──────────────────────────────────────────────────────
-Pillow==10.1.0            # Image manipulation
+Pillow==13.0.0            # Image manipulation
 
 # ─── Data & Indexing ────────────────────────────────────────────────────
 pandas==2.1.3             # Data analysis (CSV/Excel sampling)
