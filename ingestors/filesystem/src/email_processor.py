@@ -128,10 +128,14 @@ def process_pst(file_path, output_dir):
     
     count = [0] # Use list for closure
     
-    def walk_folders(folder):
-        for sub_folder in folder.sub_folders:
-            walk_folders(sub_folder)
-        
+    max_depth = 32
+    stack = [(root, 0)]
+    while stack:
+        folder, depth = stack.pop()
+        if depth > max_depth:
+            logging.warning("Skipping PST folder beyond max_depth=%d", max_depth)
+            continue
+
         for message in folder.sub_messages:
             try:
                 metadata = {
@@ -148,7 +152,9 @@ def process_pst(file_path, output_dir):
             except Exception as e:
                 logging.error(f"Error processing PST email: {e}")
 
-    walk_folders(root)
+        for sub_folder in reversed(list(folder.sub_folders)):
+            stack.append((sub_folder, depth + 1))
+
     logging.info(f"Finished PST. Total: {count[0]}")
 
 def process_zip(file_path, output_dir):

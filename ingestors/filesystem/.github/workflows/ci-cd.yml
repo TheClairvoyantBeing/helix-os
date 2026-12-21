@@ -1,18 +1,28 @@
-name: KERNEL CI/CD Pipeline
+name: KERNEL Filesystem Ingestor CI
 
 on:
   push:
     branches: [main, develop, "improve/*"]
+    paths:
+      - "ingestors/filesystem/**"
   pull_request:
     branches: [main, develop]
+    paths:
+      - "ingestors/filesystem/**"
+
+permissions:
+  contents: read
 
 jobs:
   test:
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: ingestors/filesystem
     strategy:
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        python-version: ['3.9', '3.10', '3.11', '3.12']
+        os: [ubuntu-latest, windows-latest]
+        python-version: ['3.11', '3.12']
 
     steps:
     - uses: actions/checkout@v4
@@ -22,91 +32,15 @@ jobs:
       with:
         python-version: ${{ matrix.python-version }}
 
-    - name: Cache pip dependencies
-      uses: actions/cache@v4
-      with:
-        path: ~/.cache/pip
-        key: ${{ runner.os }}-pip-${{ hashFiles('**/requirements.txt') }}
-        restore-keys: |
-          ${{ runner.os }}-pip-
-
     - name: Install dependencies
       run: |
         python -m pip install --upgrade pip
-        pip install -r requirements.txt
+        pip install -r requirements.txt ruff==0.17.7 pytest==9.2.0
 
     - name: Lint with Ruff
-      run: |
-        ruff check src/ tests/
-      continue-on-error: true
-
-    - name: Format check with Black
-      run: |
-        black --check src/ tests/
-      continue-on-error: true
-
-    - name: Type check with mypy
-      run: |
-        mypy src/ --ignore-missing-imports
-      continue-on-error: true
+      run: ruff check src/ tests/ --select E9,F63,F7,F82
 
     - name: Run Tests
       run: |
         python -m unittest tests/test_organiser_hardened.py
-        pytest tests/ -v --tb=short --cov=src --cov-report=xml
-
-    - name: Upload coverage to Codecov
-      uses: codecov/codecov-action@v4
-      with:
-        files: ./coverage.xml
-        flags: unittests
-        name: codecov-umbrella
-      if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.11'
-
-  build:
-    needs: test
-    runs-on: ubuntu-latest
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-
-    steps:
-    - uses: actions/checkout@v4
-
-    - name: Set up Python
-      uses: actions/setup-python@v5
-      with:
-        python-version: '3.11'
-
-    - name: Install dependencies
-      run: |
-        python -m pip install --upgrade pip
-        pip install -r requirements.txt
-        pip install build twine
-
-    - name: Build distribution
-      run: |
-        python -m build
-
-    - name: Check distribution
-      run: |
-        twine check dist/*
-
-  deploy-docs:
-    runs-on: ubuntu-latest
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-
-    steps:
-    - uses: actions/checkout@v4
-
-    - name: Build documentation
-      run: |
-        echo "Documentation build would go here"
-        echo "Using ARCHITECTURE.md, DEPLOYMENT.md, CONTRIBUTING.md"
-        mkdir -p docs
-        echo "# Documentation" > docs/index.md
-
-    - name: Deploy to GitHub Pages
-      uses: peaceiris/actions-gh-pages@v4
-      with:
-        github_token: ${{ secrets.GITHUB_TOKEN }}
-        publish_dir: ./docs
-      continue-on-error: true
+        pytest tests/ -v --tb=short

@@ -116,6 +116,7 @@ python kernel.py search "" --category Document --mode compact  # Browse all docs
 # System info
 python kernel.py status --database kernel.db
 python kernel.py --help  # Show full help
+```
 
 ### Environment Setup
 ```powershell
