@@ -2,6 +2,6 @@
 flask==3.0.0               # WebUI framework
 psutil==5.9.6              # System monitoring
 PyInstaller==6.1.0         # Windows executable builder
-setuptools==68.2.2         # Package building
+setuptools==84.1.0         # Package building
 wheel==0.42.0              # Wheel package format
 twine==4.0.2               # Package upload tool
