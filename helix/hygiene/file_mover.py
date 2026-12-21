@@ -1,5 +1,4 @@
 """Physical Filesystem Hygiene Engine with 1-Click SQLite Undo Journal."""
-import os
 import shutil
 import sqlite3
 import uuid

@@ -1,5 +1,4 @@
 """Temporal Activity Stream Indexer for Personal Digital Footprint."""
-import json
 import sqlite3
 import uuid
 from datetime import datetime, timezone

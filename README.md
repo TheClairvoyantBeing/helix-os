@@ -142,6 +142,9 @@ frontend/                # Svelte 5 + Vite SPA
 │   ├── components/      # Ribbon, Sidebar
 │   ├── stores/          # Svelte stores
 │   └── lib/             # API client
+
+tools/
+└── obsidian_backup/     # Standalone vault backup & integrity utility (code-only)
 ```
 
 ---
