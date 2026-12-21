@@ -26,11 +26,11 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Install Dependencies
+        shell: bash
         run: |
           python -m pip install --upgrade pip
-          pip install poetry ruff==0.17.7
-          # `python-magic-bin` is scoped to sys_platform == 'win32' in pyproject.toml.
-          poetry install --no-interaction || { echo "::warning::poetry.lock out of sync; refreshing lock before install"; poetry lock && poetry install --no-interaction; }
+          pip install --no-cache-dir poetry ruff==0.17.7
+          poetry install --no-interaction
 
       - name: Run Python Test Suite
         run: poetry run pytest tests/ -q
