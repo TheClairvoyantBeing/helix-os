@@ -33,8 +33,8 @@ def _detect_mime(file_path: Path) -> str:
     if _HAS_MAGIC:
         try:
             return magic.from_file(str(file_path), mime=True)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("python-magic MIME detection failed for %s: %s", file_path, exc)
     mime, _ = mimetypes.guess_type(str(file_path))
     return mime or "application/octet-stream"
 
@@ -80,7 +80,7 @@ class FileWatcher:
             try:
                 await self._task
             except asyncio.CancelledError:
-                pass
+                logger.debug("FileWatcher background task cancelled.")
         logger.info("FileWatcher stopped.")
 
     async def _load_known_hashes(self) -> None:
@@ -137,7 +137,8 @@ class FileWatcher:
                         file_size = file_path.stat().st_size
                         if file_size > _MAX_FILE_SIZE_BYTES or file_size == 0:
                             continue
-                    except OSError:
+                    except OSError as exc:
+                        logger.debug("Cannot stat %s: %s", file_path, exc)
                         continue
 
                     # Check if file has changed since last scan

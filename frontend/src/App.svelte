@@ -37,7 +37,7 @@
   <Sidebar />
 
   <!-- Main Content Area -->
-  <main class="flex-1 overflow-hidden relative flex flex-col bg-white dark:bg-obsidian-900 transition-colors shadow-inner z-0">
+  <main aria-label="Main workspace" class="flex-1 overflow-hidden relative flex flex-col bg-white dark:bg-obsidian-900 transition-colors shadow-inner z-0">
     {#if $currentView === 'chat'}
       <Chat />
     {:else if $currentView === 'settings'}

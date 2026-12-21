@@ -8,7 +8,7 @@
 </script>
 
 {#if $isSidebarOpen}
-<aside class="w-[280px] h-full flex flex-col bg-obsidian-50 dark:bg-obsidian-900 border-r border-gray-200 dark:border-obsidian-700 flex-shrink-0 transition-all z-10 relative">
+<aside aria-label="Context sidebar" class="w-[280px] h-full flex flex-col bg-obsidian-50 dark:bg-obsidian-900 border-r border-gray-200 dark:border-obsidian-700 flex-shrink-0 transition-all z-10 relative">
   <div class="p-4 flex items-center justify-between border-b border-gray-200 dark:border-obsidian-700 h-14">
     <h2 class="text-sm font-semibold text-gray-800 dark:text-gray-200 uppercase tracking-wider">
       {#if $currentView === 'chat'}
@@ -19,7 +19,7 @@
           Navigator
       {/if}
     </h2>
-    <button onclick={toggleSidebar} class="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 p-1">
+    <button onclick={toggleSidebar} aria-label="Collapse sidebar" class="text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 p-1">
         <IconChevronLeft size={18} />
     </button>
   </div>
@@ -55,7 +55,7 @@
 {:else}
   <!-- Collapsed state toggle button -->
   <div class="absolute left-11 top-4 z-30">
-      <button onclick={toggleSidebar} class="bg-white dark:bg-obsidian-800 border border-gray-200 dark:border-obsidian-700 rounded-r-md p-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-gray-200 shadow-sm">
+      <button onclick={toggleSidebar} aria-label="Expand sidebar" class="bg-white dark:bg-obsidian-800 border border-gray-200 dark:border-obsidian-700 rounded-r-md p-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-gray-200 shadow-sm">
           <IconChevronRight size={16} />
       </button>
   </div>

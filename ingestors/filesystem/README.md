@@ -99,7 +99,7 @@ Query indexed files with category/extension/date filters, color-coded output, an
 ### Unified Pipeline Commands
 ```powershell
 # Full automation (all 5 phases)
-python kernel.py run-all --root C:\Users\evion\Documents --output KERNEL\
+python kernel.py run-all --root %USERPROFILE%\Documents --output KERNEL\
 
 # Individual phases
 python kernel.py audit --root C:\path\to\scan --workers 4

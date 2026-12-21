@@ -8,7 +8,7 @@ Files and Search REST API routes using Pydantic schemas.
 from fastapi import APIRouter, UploadFile, File, HTTPException
 from sqlalchemy import text
 import aiofiles
-import os
+import tempfile
 from pathlib import Path
 
 from helix.api.schemas import (
@@ -85,29 +85,57 @@ async def search(body: SearchRequest) -> FileListResponse:
     return FileListResponse(success=True, data=files)
 
 
+MAX_UPLOAD_SIZE_BYTES = 100 * 1024 * 1024  # 100 MiB upload cap
+
+
+def _sanitize_upload_filename(filename: str | None) -> str:
+    """Validate and return a safe basename, rejecting traversal attempts."""
+    if not filename or "\x00" in filename:
+        raise HTTPException(status_code=400, detail="Invalid filename")
+    normalized = filename.replace("\\", "/")
+    safe_name = Path(normalized).name
+    if safe_name in ("", ".", "..") or safe_name != normalized:
+        raise HTTPException(status_code=400, detail="Invalid filename")
+    return safe_name
+
+
 @router.post("/upload", response_model=EmptyDataResponse)
 async def upload_file(file: UploadFile = File(...)) -> EmptyDataResponse:
     """Uploads a file to the primary vault directory and queues it for ingestion."""
     if not config.vault.root_dirs:
         raise HTTPException(status_code=500, detail="No vault directories configured")
 
-    root_path = Path(config.vault.root_dirs[0]).expanduser()
+    safe_name = _sanitize_upload_filename(file.filename)
+    root_path = Path(config.vault.root_dirs[0]).expanduser().resolve()
     root_path.mkdir(parents=True, exist_ok=True)
-    
-    file_path = root_path / file.filename
-    
+
+    file_path = (root_path / safe_name).resolve()
+    if not file_path.is_relative_to(root_path):
+        raise HTTPException(status_code=400, detail="Invalid filename")
+
+    max_bytes = min(
+        MAX_UPLOAD_SIZE_BYTES,
+        int(getattr(config.processing, "max_file_size_mb", 100)) * 1024 * 1024,
+    )
+
     try:
-        async with aiofiles.open(file_path, 'wb') as out_file:
-            while content := await file.read(1024 * 1024):  # 1MB chunks
-                await out_file.write(content)
-        
-        # Manually queue for ingestion for immediate feedback
         sha256 = hashlib.sha256()
-        with open(file_path, "rb") as f:
-            for chunk in iter(lambda: f.read(8192), b""):
-                sha256.update(chunk)
+        total_bytes = 0
+        with tempfile.SpooledTemporaryFile(max_size=1024 * 1024) as staged:
+            while content := await file.read(1024 * 1024):  # 1MB chunks
+                total_bytes += len(content)
+                if total_bytes > max_bytes:
+                    raise HTTPException(status_code=413, detail="Uploaded file exceeds maximum allowed size")
+                sha256.update(content)
+                staged.write(content)
+
+            staged.seek(0)
+            async with aiofiles.open(file_path, "wb") as out_file:
+                while chunk := staged.read(1024 * 1024):
+                    await out_file.write(chunk)
+
         file_hash = sha256.hexdigest()
-        
+
         try:
             mime_type = magic.from_file(str(file_path), mime=True)
         except Exception:
@@ -116,7 +144,9 @@ async def upload_file(file: UploadFile = File(...)) -> EmptyDataResponse:
             mime_type = mime_type or "application/octet-stream"
 
         bus.publish(FileQueued(path=str(file_path), file_hash=file_hash, mime_type=mime_type))
-        
+
         return EmptyDataResponse(success=True)
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to upload file: {str(e)}")

@@ -40,8 +40,14 @@ Graph view for rendering knowledge nodes.
         // Clear existing svg
         d3.select(container).selectAll("*").remove();
 
+        const prefersReducedMotion = typeof window !== "undefined" &&
+            window.matchMedia &&
+            window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
         const svg = d3.select(container)
             .append("svg")
+            .attr("role", "img")
+            .attr("aria-label", `Knowledge graph with ${nodes.length} nodes and ${edges.length} edges`)
             .attr("width", "100%")
             .attr("height", "100%")
             .attr("viewBox", [0, 0, width, height]);
@@ -82,7 +88,7 @@ Graph view for rendering knowledge nodes.
         node.append("title")
             .text(d => d.label);
 
-        simulation.on("tick", () => {
+        const applyPositions = () => {
             link
                 .attr("x1", d => d.source.x)
                 .attr("y1", d => d.source.y)
@@ -92,7 +98,17 @@ Graph view for rendering knowledge nodes.
             node
                 .attr("cx", d => d.x)
                 .attr("cy", d => d.y);
-        });
+        };
+
+        if (prefersReducedMotion) {
+            simulation.stop();
+            for (let i = 0; i < 120; i += 1) {
+                simulation.tick();
+            }
+            applyPositions();
+        } else {
+            simulation.on("tick", applyPositions);
+        }
     }
 
     function drag(simulation) {

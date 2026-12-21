@@ -16,7 +16,7 @@ Features:
 
 Usage (PowerShell):
   python file_auditor.py                         # audits your home dir
-  python file_auditor.py C:\\Users\\evion D:\\Projects
+  python file_auditor.py %USERPROFILE% D:\\Projects
   python file_auditor.py --skip-hash             # fast mode, no MD5
   python file_auditor.py --exclude .git node_modules __pycache__
   python file_auditor.py --config custom.yaml    # use custom config
@@ -366,7 +366,7 @@ def parse_args() -> argparse.Namespace:
         epilog="""
 Examples:
   python file_auditor.py
-  python file_auditor.py C:\\Users\\evion D:\\Projects
+  python file_auditor.py %USERPROFILE% D:\\Projects
   python file_auditor.py --skip-hash --exclude .git node_modules
   python file_auditor.py --output-dir D:\\Audit --log-level DEBUG
   python file_auditor.py --workers 8        # use 8 parallel hash threads

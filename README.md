@@ -56,8 +56,8 @@ ollama pull nomic-embed-text
 
 ```bash
 # Clone the repository
-git clone https://github.com/TheClairvoyantBeing/theHelixProtocol.git
-cd theHelixProtocol
+git clone https://github.com/TheClairvoyantBeing/helix-os.git
+cd helix-os
 
 # Install Python dependencies
 poetry install

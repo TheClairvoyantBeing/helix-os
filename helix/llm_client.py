@@ -76,8 +76,8 @@ class LLMClient:
                             data = json.loads(line)
                             if "response" in data:
                                 yield data["response"]
-                        except json.JSONDecodeError:
-                            pass
+                        except json.JSONDecodeError as exc:
+                            logger.warning("Skipping malformed LLM stream chunk: %s", exc)
         except Exception as e:
             logger.error(f"LLM stream generation failed: {e}")
             raise

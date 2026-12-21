@@ -328,8 +328,8 @@ def api_status():
         import requests
         resp = requests.get(f"{Config.OLLAMA_URL.replace('/api/generate', '/api/tags')}", timeout=2)
         ollama_ok = resp.status_code == 200
-    except:
-        pass
+    except Exception as exc:
+        log.debug("Ollama status check failed: %s", exc)
     
     # Check index
     index_path = Path(Config.DB_FILE)

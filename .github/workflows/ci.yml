@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [ main, master ]
 
+permissions:
+  contents: read
+
 jobs:
   python-test:
     runs-on: ${{ matrix.os }}
@@ -25,10 +28,11 @@ jobs:
       - name: Install Dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install ruff
+          pip install poetry ruff==0.17.7
+          poetry install --no-interaction
 
-      - name: Run Python Automated Tests
-        run: python -m unittest tests/test_helix_hardened.py
+      - name: Run Python Test Suite
+        run: poetry run pytest tests/ -q
 
       - name: Lint with Ruff
         run: ruff check helix/ --select E,F,W --ignore E501
@@ -46,5 +50,5 @@ jobs:
       - name: Build Frontend
         run: |
           cd frontend
-          npm install
+          npm ci
           npm run build

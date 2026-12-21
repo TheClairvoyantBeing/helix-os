@@ -8,9 +8,11 @@ All routes are wired to live SQLite database queries — no stubs.
 """
 
 import asyncio
+import hmac
+import os
 import uuid
 from datetime import datetime, timezone
-from fastapi import APIRouter
+from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import StreamingResponse
 from typing import AsyncGenerator
 
@@ -93,8 +95,19 @@ async def chat_delete_session(session_id: str) -> EmptyDataResponse:
 
 
 @router.post("/chat/memory/wipe", response_model=EmptyDataResponse)
-async def chat_memory_wipe() -> EmptyDataResponse:
-    """Wipes memory for the chat engine."""
+async def chat_memory_wipe(
+    x_confirm_wipe: str | None = Header(default=None, alias="X-Confirm-Wipe"),
+    x_helix_token: str | None = Header(default=None, alias="X-Helix-Token"),
+) -> EmptyDataResponse:
+    """Wipes memory for the chat engine. Requires explicit confirmation header and optional token."""
+    expected_token = os.getenv("HELIX_WIPE_TOKEN", "").strip()
+    if expected_token and (not x_helix_token or not hmac.compare_digest(x_helix_token, expected_token)):
+        raise HTTPException(status_code=401, detail="Invalid or missing X-Helix-Token header")
+    if x_confirm_wipe != "CONFIRM":
+        raise HTTPException(
+            status_code=403,
+            detail="Explicit confirmation required: set header 'X-Confirm-Wipe: CONFIRM'",
+        )
     async with get_session() as session:
         await session.execute(text("DELETE FROM memory_facts"))
         await session.execute(text("DELETE FROM conversations"))
