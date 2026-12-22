@@ -6,6 +6,7 @@ Handles startup/shutdown sequences and runs the FastAPI server.
 """
 
 import asyncio
+from functools import partial
 import logging
 import uvicorn
 from contextlib import asynccontextmanager
@@ -94,7 +95,7 @@ class HelixOS:
         for agent in agent_tasks:
             agent_name = agent.__class__.__name__
             task = asyncio.create_task(agent.run(), name=f"helix_agent_{agent_name}")
-            task.add_done_callback(lambda t, n=agent_name: _task_error_callback(t, n))
+            task.add_done_callback(partial(_task_error_callback, name=agent_name))
             self._tasks.append(task)
 
         # 5. Start Pipeline

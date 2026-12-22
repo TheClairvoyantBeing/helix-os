@@ -1,6 +1,6 @@
 [tool.poetry]
 name = "helix"
-version = "0.1.0"
+version = "0.2.0"
 description = "HELIX - Personal Intelligence OS"
 authors = ["HELIX Dev <dev@helixos.app>"]
 readme = "README.md"

@@ -29,14 +29,17 @@ jobs:
         shell: bash
         run: |
           python -m pip install --upgrade pip
-          pip install --no-cache-dir poetry ruff==0.17.7
+          pip install --no-cache-dir poetry ruff==0.17.7 mypy==2.5.0
           poetry install --no-interaction
 
       - name: Run Python Test Suite
         run: poetry run pytest tests/ -q
 
       - name: Lint with Ruff
-        run: ruff check helix/ --select E,F,W --ignore E501
+        run: ruff check helix/ ingestors/ --select E,F,W,B,S110 --ignore E501
+
+      - name: Type-check with Mypy
+        run: mypy helix --ignore-missing-imports
 
   frontend-check:
     runs-on: ubuntu-latest

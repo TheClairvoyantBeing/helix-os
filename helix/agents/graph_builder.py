@@ -25,83 +25,85 @@ class GraphBuilder:
         bus.subscribe(FileProcessed, self._on_file_processed)
         bus.subscribe(WikiUpdated, self._on_wiki_updated)
 
+    async def _upsert_file_node(self, session: Any, file_id: str, file_name: str, now_str: str) -> str:
+        file_node_id = f"node_file_{file_id}"
+        await session.execute(
+            text("""
+                INSERT INTO graph_nodes (id, label, node_type, file_id, created_at)
+                VALUES (:id, :label, 'file', :file_id, :now)
+                ON CONFLICT(id) DO UPDATE SET label = excluded.label
+            """),
+            {"id": file_node_id, "label": file_name, "file_id": file_id, "now": now_str},
+        )
+        return file_node_id
+
+    async def _link_file_tags(
+        self, session: Any, file_id: str, file_node_id: str, tags_json: str | None, now_str: str
+    ) -> tuple[int, int]:
+        if not tags_json:
+            return 0, 0
+        try:
+            tags = json.loads(tags_json)
+        except json.JSONDecodeError as exc:
+            logger.warning("Skipping malformed tags JSON for file %s: %s", file_id, exc)
+            return 0, 0
+        if not isinstance(tags, list):
+            return 0, 0
+
+        nodes_added = 0
+        edges_added = 0
+        for raw_tag in tags:
+            if not raw_tag:
+                continue
+            tag = str(raw_tag).lower().strip()
+            if not tag:
+                continue
+            tag_node_id = f"node_concept_{tag}"
+            await session.execute(
+                text("""
+                    INSERT INTO graph_nodes (id, label, node_type, created_at)
+                    VALUES (:id, :label, 'concept', :now)
+                    ON CONFLICT(id) DO NOTHING
+                """),
+                {"id": tag_node_id, "label": tag, "now": now_str},
+            )
+            nodes_added += 1
+            await session.execute(
+                text("""
+                    INSERT INTO graph_edges (id, source_id, target_id, relation, weight, created_at)
+                    VALUES (:id, :src, :tgt, 'shares_tag', 1.0, :now)
+                    ON CONFLICT(source_id, target_id, relation) DO NOTHING
+                """),
+                {"id": f"edge_{file_node_id}_{tag_node_id}", "src": file_node_id, "tgt": tag_node_id, "now": now_str},
+            )
+            edges_added += 1
+        return nodes_added, edges_added
+
     async def _on_file_processed(self, event: FileProcessed) -> None:
         try:
             file_record = event.record
             if not isinstance(file_record, dict) or "id" not in file_record:
                 return
-
             file_id = file_record["id"]
 
             async with get_session() as session:
                 result = await session.execute(
                     text("SELECT file_name, category, tags FROM files WHERE id = :id"),
-                    {"id": file_id}
+                    {"id": file_id},
                 )
                 row = result.fetchone()
                 if not row:
                     return
-
-                file_name, category, tags_json = row
+                file_name, _category, tags_json = row
                 now_str = datetime.now(timezone.utc).isoformat()
-
-                # 1. Upsert File Node
-                file_node_id = f"node_file_{file_id}"
-                await session.execute(
-                    text("""
-                        INSERT INTO graph_nodes (id, label, node_type, file_id, created_at)
-                        VALUES (:id, :label, 'file', :file_id, :now)
-                        ON CONFLICT(id) DO UPDATE SET label = excluded.label
-                    """),
-                    {"id": file_node_id, "label": file_name, "file_id": file_id, "now": now_str}
-                )
-
-                nodes_added = 1
-                edges_added = 0
-
-                # 2. Extract and link Tags as Concept Nodes
-                if tags_json:
-                    try:
-                        tags = json.loads(tags_json)
-                        if isinstance(tags, list):
-                            for tag in tags:
-                                if not tag:
-                                    continue
-                                tag = tag.lower().strip()
-                                tag_node_id = f"node_concept_{tag}"
-
-                                # Upsert concept node
-                                await session.execute(
-                                    text("""
-                                        INSERT INTO graph_nodes (id, label, node_type, created_at)
-                                        VALUES (:id, :label, 'concept', :now)
-                                        ON CONFLICT(id) DO NOTHING
-                                    """),
-                                    {"id": tag_node_id, "label": tag, "now": now_str}
-                                )
-                                nodes_added += 1
-
-                                # Create edge File -> Concept
-                                edge_id = f"edge_{file_node_id}_{tag_node_id}"
-                                await session.execute(
-                                    text("""
-                                        INSERT INTO graph_edges (id, source_id, target_id, relation, weight, created_at)
-                                        VALUES (:id, :src, :tgt, 'shares_tag', 1.0, :now)
-                                        ON CONFLICT(source_id, target_id, relation) DO NOTHING
-                                    """),
-                                    {"id": edge_id, "src": file_node_id, "tgt": tag_node_id, "now": now_str}
-                                )
-                                edges_added += 1
-                    except json.JSONDecodeError:
-                        pass
-
+                file_node_id = await self._upsert_file_node(session, file_id, file_name, now_str)
+                tag_nodes, tag_edges = await self._link_file_tags(session, file_id, file_node_id, tags_json, now_str)
                 await session.commit()
 
-            bus.publish(GraphUpdated(nodes_added=nodes_added, edges_added=edges_added))
-            logger.info(f"GraphBuilder updated nodes for file: {file_name}")
-
+            bus.publish(GraphUpdated(nodes_added=1 + tag_nodes, edges_added=tag_edges))
+            logger.info("GraphBuilder updated nodes for file: %s", file_name)
         except Exception as e:
-            logger.error(f"GraphBuilder failed on FileProcessed: {e}")
+            logger.error("GraphBuilder failed on FileProcessed: %s", e)
 
     async def _on_wiki_updated(self, event: WikiUpdated) -> None:
         try:

@@ -30,9 +30,9 @@ class BaseProcessor(ABC):
 
     _registry: dict[str, type["BaseProcessor"]] = {}
 
-    def __init_subclass__(cls, mime_patterns: list[str] = [], **kwargs: Any):
+    def __init_subclass__(cls, mime_patterns: list[str] | None = None, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
-        for pattern in mime_patterns:
+        for pattern in (mime_patterns or []):
             BaseProcessor._registry[pattern] = cls
 
     @abstractmethod

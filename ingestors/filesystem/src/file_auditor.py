@@ -35,13 +35,13 @@ from pathlib import Path
 from datetime import datetime
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Optional, Dict, List, Set
+from typing import Dict, List, Set
 
 # Import KERNEL utilities
 try:
     from config import Config
     from logger import get_logger, setup_global_logger
-    from utils import human_size, retry, fmt_timestamp, fmt_timestamp_compact, read_json, write_json
+    from utils import human_size, retry, fmt_timestamp, fmt_timestamp_compact
 except ImportError as e:
     print(f"ERROR: Missing KERNEL module. Ensure config.py, logger.py, utils.py are in src/: {e}")
     sys.exit(1)
@@ -59,7 +59,7 @@ CATEGORY_MAP = {
     ".xls":   "Document/Excel",  ".xlsx": "Document/Excel",
     ".ppt":   "Document/PowerPoint", ".pptx": "Document/PowerPoint",
     ".txt":   "Document/Text",   ".md": "Document/Markdown",
-    ".csv":   "Document/CSV",    ".json": "Document/JSON",
+    ".json":  "Document/JSON",
     ".xml":   "Document/XML",    ".yaml": "Document/Config",
     ".yml":   "Document/Config", ".toml": "Document/Config",
     ".ini":   "Document/Config", ".env": "Document/Config",
@@ -260,7 +260,7 @@ def tag_duplicates(rows: List[Dict]) -> Dict[str, List[str]]:
     dup_groups = {h: idxs for h, idxs in groups.items() if len(idxs) > 1}
 
     # Mark rows
-    for h, idxs in dup_groups.items():
+    for _h, idxs in dup_groups.items():
         original_path = rows[idxs[0]]["path"]
         rows[idxs[0]]["is_duplicate"] = "ORIGINAL"
         for i in idxs[1:]:
@@ -341,7 +341,7 @@ def print_summary(rows: List[Dict], dup_groups: Dict, elapsed: float) -> None:
         cat_sizes[top] += r["size_bytes"]
 
     print("\n" + "─" * 60)
-    print(f"  KERNEL FILE AUDIT - SUMMARY")
+    print("  KERNEL FILE AUDIT - SUMMARY")
     print("─" * 60)
     print(f"  Total files   : {total_files:,}")
     print(f"  Total size    : {human_size(total_bytes)}")

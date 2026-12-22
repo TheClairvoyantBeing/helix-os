@@ -6,7 +6,6 @@ and dry-run/commit modes.
 """
 
 import pytest
-import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -17,8 +16,6 @@ from file_mover import (
     resolve_destination,
     unique_destination,
     process_file,
-    ROUTING_TABLE,
-    EXTENSION_DEST,
 )
 
 
@@ -36,7 +33,7 @@ class TestRouting:
             "tags": "",
             "summary": "",
         }
-        
+
         with TemporaryDirectory() as tmpdir:
             kernel_root = Path(tmpdir)
             dest = resolve_destination(row, kernel_root)
@@ -53,7 +50,7 @@ class TestRouting:
             "tags": "",
             "summary": "",
         }
-        
+
         with TemporaryDirectory() as tmpdir:
             kernel_root = Path(tmpdir)
             dest = resolve_destination(row, kernel_root)
@@ -70,7 +67,7 @@ class TestRouting:
             "tags": "",
             "summary": "",
         }
-        
+
         with TemporaryDirectory() as tmpdir:
             kernel_root = Path(tmpdir)
             dest = resolve_destination(row, kernel_root)
@@ -87,7 +84,7 @@ class TestRouting:
             "tags": "resume, cv, application",
             "summary": "",
         }
-        
+
         with TemporaryDirectory() as tmpdir:
             kernel_root = Path(tmpdir)
             dest = resolve_destination(row, kernel_root)
@@ -109,7 +106,7 @@ class TestCollisionHandling:
         with TemporaryDirectory() as tmpdir:
             dest = Path(tmpdir) / "test.txt"
             dest.write_text("existing")
-            
+
             result = unique_destination(dest)
             assert result == Path(tmpdir) / "test_1.txt"
 
@@ -119,7 +116,7 @@ class TestCollisionHandling:
             dest = Path(tmpdir) / "test.txt"
             dest.write_text("existing")
             (Path(tmpdir) / "test_1.txt").write_text("also exists")
-            
+
             result = unique_destination(dest)
             assert result == Path(tmpdir) / "test_2.txt"
 
@@ -133,9 +130,9 @@ class TestProcessFile:
             src = Path(tmpdir) / "source" / "test.txt"
             src.parent.mkdir(parents=True)
             src.write_text("content")
-            
+
             kernel_root = Path(tmpdir) / "KERNEL"
-            
+
             row = {
                 "path": str(src),
                 "filename": "test.txt",
@@ -146,14 +143,14 @@ class TestProcessFile:
                 "summary": "",
                 "size_bytes": "7",
             }
-            
+
             result = process_file(
                 row,
                 kernel_root,
                 commit=False,
                 delete_after_verify=False,
             )
-            
+
             assert result["status"] == "DRY-RUN"
             assert src.exists()  # Original should still exist
 
@@ -161,7 +158,7 @@ class TestProcessFile:
         """Missing source should be skipped."""
         with TemporaryDirectory() as tmpdir:
             kernel_root = Path(tmpdir) / "KERNEL"
-            
+
             row = {
                 "path": "/nonexistent/file.txt",
                 "filename": "file.txt",
@@ -172,14 +169,14 @@ class TestProcessFile:
                 "summary": "",
                 "size_bytes": "0",
             }
-            
+
             result = process_file(
                 row,
                 kernel_root,
                 commit=False,
                 delete_after_verify=False,
             )
-            
+
             assert result["status"] == "SKIPPED"
             assert "not found" in result["error"]
 
@@ -190,10 +187,10 @@ class TestProcessFile:
             kernel_root.mkdir(parents=True)
             personal_dir = kernel_root / "01_Personal"
             personal_dir.mkdir(parents=True)
-            
+
             file_path = personal_dir / "test.txt"
             file_path.write_text("content")
-            
+
             row = {
                 "path": str(file_path),
                 "filename": "test.txt",
@@ -204,14 +201,14 @@ class TestProcessFile:
                 "summary": "",
                 "size_bytes": "7",
             }
-            
+
             result = process_file(
                 row,
                 kernel_root,
                 commit=False,
                 delete_after_verify=False,
             )
-            
+
             # Should be skipped since already at destination
             assert result["status"] in ["SKIPPED", "DRY-RUN"]
 
@@ -227,10 +224,10 @@ class TestCopyVerification:
             src_dir.mkdir()
             src_file = src_dir / "test.txt"
             src_file.write_text("test content")
-            
+
             kernel_root = Path(tmpdir) / "KERNEL"
             kernel_root.mkdir()
-            
+
             row = {
                 "path": str(src_file),
                 "filename": "test.txt",
@@ -241,14 +238,14 @@ class TestCopyVerification:
                 "summary": "",
                 "size_bytes": str(len("test content")),
             }
-            
+
             result = process_file(
                 row,
                 kernel_root,
                 commit=True,
                 delete_after_verify=False,
             )
-            
+
             assert result["status"] == "COPIED"
             assert result["verified"] == "YES"
             dest_file = kernel_root / "01_Personal" / "test.txt"

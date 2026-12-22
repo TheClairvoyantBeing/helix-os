@@ -24,12 +24,10 @@ Each phase can be run independently for incremental processing.
 import argparse
 import sys
 from pathlib import Path
-from typing import Optional
 
 # Add src to path for imports
 sys.path.insert(0, str(Path(__file__).parent))
 
-from config import Config
 from logger import get_logger, setup_global_logger
 from file_auditor import main as audit_phase
 from file_classifier_v2 import main as classify_phase
@@ -44,7 +42,7 @@ log = get_logger(__name__)
 def create_parser() -> argparse.ArgumentParser:
     """
     Create main argument parser with all subcommands.
-    
+
     Returns:
         ArgumentParser configured with all phase subcommands
     """
@@ -433,9 +431,9 @@ def phase_search(args):
 def phase_run_all(args):
     """Execute full pipeline: all 5 phases in sequence."""
     log.info("Starting Full Pipeline", extra={"root": str(args.root), "output": str(args.output)})
-    
+
     metrics = PerformanceMetrics()
-    
+
     try:
         # Phase 1: Audit
         if not args.skip_audit:
@@ -515,7 +513,7 @@ def phase_run_all(args):
 def phase_status(args):
     """Show database statistics and system info."""
     log.info("Fetching system status...", extra={"database": str(args.database)})
-    
+
     if not args.database.exists():
         log.error(f"Database not found: {args.database}")
         print(f"❌ Database not found: {args.database}")
@@ -556,7 +554,7 @@ def phase_status(args):
         print(f"  Total Files:    {file_count:,}")
         print(f"  Total Size:     {human_size(total_bytes)}")
         print(f"  Duplicates:     {dup_count:,}")
-        print(f"\n  Categories:")
+        print("\n  Categories:")
         for cat, cnt in sorted(categories.items(), key=lambda x: x[1], reverse=True):
             print(f"    • {cat}: {cnt:,}")
         print("="*60 + "\n")

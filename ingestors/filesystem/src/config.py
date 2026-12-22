@@ -11,10 +11,12 @@ Usage:
     print(cfg.get('OLLAMA_MODEL', 'qwen2.5:7b'))
 """
 
+import logging
 import os
 import json
-from pathlib import Path
-from typing import Any, Optional
+from typing import Any
+
+log = logging.getLogger(__name__)
 
 
 class Config:
@@ -94,8 +96,8 @@ class Config:
                 for model in [cls.OLLAMA_MODEL, cls.OLLAMA_VISION_MODEL, cls.OLLAMA_EMBED_MODEL]:
                     if not any(model in m for m in available):
                         missing.append(model)
-        except Exception:
-            pass
+        except Exception as exc:
+            log.warning("Failed to query Ollama models for validation: %s", exc)
         return missing
 
     @classmethod

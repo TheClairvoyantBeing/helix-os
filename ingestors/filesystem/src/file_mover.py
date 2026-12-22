@@ -32,7 +32,6 @@ Version: 2.0.0
 """
 
 import csv
-import json
 import shutil
 import hashlib
 import argparse
@@ -41,9 +40,8 @@ from datetime import datetime
 from collections import defaultdict
 from typing import Optional, Dict, List, Tuple, Any
 
-from config import Config
 from logger import get_logger, setup_global_logger
-from utils import retry, human_size, read_json, write_json
+from utils import retry, human_size
 from performance import time_it, ProfileSection, PerformanceMetrics
 
 log = get_logger(__name__)
@@ -131,14 +129,14 @@ SCAFFOLD_DIRS = [
 def compute_sha256(path: Path, chunk_size: int = 65536) -> Optional[str]:
     """
     Compute SHA-256 hash of a file for verification.
-    
+
     Args:
         path: Path to file
         chunk_size: Read block size in bytes (default 64KB)
-    
+
     Returns:
         Hex digest string or None on error
-    
+
     Raises:
         OSError: If file cannot be read after retries
     """
@@ -150,11 +148,11 @@ def compute_sha256(path: Path, chunk_size: int = 65536) -> Optional[str]:
                 if not block:
                     break
                 h.update(block)
-        
+
         result = h.hexdigest()
         log.debug(f"SHA256({path.name}) = {result[:16]}...")
         return result
-    
+
     except (PermissionError, OSError) as e:
         log.warning(f"Cannot read file {path.name}: {e}")
         raise
@@ -163,23 +161,23 @@ def compute_sha256(path: Path, chunk_size: int = 65536) -> Optional[str]:
 def unique_destination(dest: Path) -> Path:
     """
     Find a unique destination path by appending _N if needed.
-    
+
     If dest exists, returns dest_1, dest_2, etc.
     Example: report.pdf → report_1.pdf → report_2.pdf
-    
+
     Args:
         dest: Desired destination path
-    
+
     Returns:
         Available path (either original or with _N suffix)
     """
     if not dest.exists():
         return dest
-    
+
     stem, suffix = dest.stem, dest.suffix
     parent = dest.parent
     i = 1
-    
+
     while True:
         candidate = parent / f"{stem}_{i}{suffix}"
         if not candidate.exists():
@@ -193,19 +191,19 @@ def unique_destination(dest: Path) -> Path:
 def resolve_destination(row: Dict[str, Any], kernel_root: Path) -> Path:
     """
     Determine KERNEL destination folder based on classification.
-    
+
     Priority:
       1. Extension override table (highest)
       2. Keyword matching in category/subcategory/tags/summary
       3. Fallback to 99_Archive (lowest)
-    
+
     Args:
         row: File metadata row from classified CSV
         kernel_root: KERNEL root directory path
-    
+
     Returns:
         Destination folder path
-    
+
     Example:
         >>> resolve_destination({"extension": ".gguf", ...}, kernel_root)
         Path("/data/KERNEL/06_Media")
@@ -215,24 +213,24 @@ def resolve_destination(row: Dict[str, Any], kernel_root: Path) -> Path:
     subcategory = (row.get("subcategory", "") or "").lower()
     tags = (row.get("tags", "") or "").lower()
     summary = (row.get("summary", "") or "").lower()
-    
+
     # 1. Check extension override first
     if ext in EXTENSION_DEST:
         dest = EXTENSION_DEST[ext]
         log.debug(f"Extension override: {ext} → {dest}")
         return kernel_root / dest
-    
+
     # 2. Build searchable blob from metadata
     blob = f"{category} {subcategory} {tags} {summary}"
-    
+
     # 3. Routing table - first match wins
     for keywords, rel_path in ROUTING_TABLE:
         if any(kw in blob for kw in keywords):
             log.debug(f"Routing match: {keywords[0]} → {rel_path}")
             return kernel_root / rel_path
-    
+
     # 4. Fallback
-    log.debug(f"No routing match, using fallback: 99_Archive")
+    log.debug("No routing match, using fallback: 99_Archive")
     return kernel_root / "99_Archive"
 
 
@@ -247,26 +245,26 @@ def process_file(
 ) -> Dict[str, Any]:
     """
     Plan or execute move for one file.
-    
+
     In dry-run mode (commit=False), plans the move without executing.
     In live mode (commit=True), copies and verifies with SHA-256.
-    
+
     Args:
         row: File metadata row from classified CSV
         kernel_root: KERNEL root directory path
         commit: Whether to execute (True) or dry-run (False)
         delete_after_verify: Delete source after verified copy
-    
+
     Returns:
         Log row dict with operation status and details
-    
+
     Raises:
         All exceptions caught and logged; never raises
     """
     source = Path(row.get("path", ""))
     filename = row.get("filename", source.name)
     ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    
+
     log_row: Dict[str, Any] = {
         "status": "",
         "source": str(source),
@@ -279,44 +277,44 @@ def process_file(
         "error": "",
         "timestamp": ts,
     }
-    
+
     # ── Validation ────────────────────────────────────────────────────────
     if not source.exists():
         log_row["status"] = "SKIPPED"
         log_row["error"] = "source not found"
         log.warning(f"Source not found: {source}")
         return log_row
-    
+
     dest_dir = resolve_destination(row, kernel_root)
     dest_file = unique_destination(dest_dir / filename)
     log_row["destination"] = str(dest_file)
-    
+
     # Check if already at destination
     if source.resolve() == dest_file.resolve():
         log_row["status"] = "SKIPPED"
         log_row["error"] = "already at destination"
         log.debug(f"Already at destination: {filename}")
         return log_row
-    
+
     # Check if already inside KERNEL
     if str(source).startswith(str(kernel_root)):
         log_row["status"] = "SKIPPED"
         log_row["error"] = "already inside KERNEL"
         log.debug(f"Already inside KERNEL: {filename}")
         return log_row
-    
+
     # ── Dry-run mode ──────────────────────────────────────────────────────
     if not commit:
         log_row["status"] = "DRY-RUN"
         log_row["verified"] = "—"
         log.debug(f"Dry-run: {filename} → {dest_file.parent.name}/")
         return log_row
-    
+
     # ── Live move with verification ────────────────────────────────────────
     try:
         with ProfileSection(f"move_{filename}"):
             dest_dir.mkdir(parents=True, exist_ok=True)
-            
+
             # Get source hash
             try:
                 src_hash = compute_sha256(source)
@@ -325,7 +323,7 @@ def process_file(
                 log_row["error"] = f"Cannot read source: {e}"
                 log.error(f"Failed to hash source {filename}: {e}")
                 return log_row
-            
+
             # Copy file with metadata preservation
             try:
                 shutil.copy2(source, dest_file)
@@ -335,7 +333,7 @@ def process_file(
                 log_row["error"] = f"Copy failed: {e}"
                 log.error(f"Copy failed for {filename}: {e}")
                 return log_row
-            
+
             # Verify copy integrity
             try:
                 dst_hash = compute_sha256(dest_file)
@@ -345,11 +343,11 @@ def process_file(
                 log.error(f"Cannot verify copy of {filename}: {e}")
                 dest_file.unlink(missing_ok=True)
                 return log_row
-            
+
             # Check hash match
             verified = (src_hash is not None) and (src_hash == dst_hash)
             log_row["verified"] = "YES" if verified else "NO"
-            
+
             if verified:
                 if delete_after_verify:
                     try:
@@ -368,12 +366,12 @@ def process_file(
                 log_row["status"] = "FAILED"
                 log_row["error"] = "checksum mismatch after copy"
                 log.error(f"Checksum mismatch for {filename}")
-    
+
     except Exception as e:
         log_row["status"] = "FAILED"
         log_row["error"] = str(e)
         log.error(f"Unexpected error processing {filename}: {e}")
-    
+
     return log_row
 
 
@@ -382,20 +380,20 @@ def process_file(
 def write_rollback_script(log_rows: List[Dict[str, Any]], script_path: Path) -> None:
     """
     Generate Python rollback script to reverse all moves.
-    
+
     Creates a standalone Python script that can be run to reverse all file moves.
     Only includes MOVED and COPIED operations.
-    
+
     Args:
         log_rows: List of log row dicts from processing
         script_path: Path where to write the rollback script
-    
+
     Example:
         >>> write_rollback_script(log_rows, Path("undo_20250125_120000.py"))
         # Generated file can be run: python undo_20250125_120000.py
     """
     moved_copied = [r for r in log_rows if r["status"] in ("MOVED", "COPIED")]
-    
+
     lines = [
         '"""',
         f"Auto-generated rollback script: {script_path.stem}.py",
@@ -407,10 +405,10 @@ def write_rollback_script(log_rows: List[Dict[str, Any]], script_path: Path) -> 
         "",
         "ops = [",
     ]
-    
+
     for r in moved_copied:
         lines.append(f"    ({repr(r['destination'])}, {repr(r['source'])}),")
-    
+
     lines += [
         "]",
         "",
@@ -425,7 +423,7 @@ def write_rollback_script(log_rows: List[Dict[str, Any]], script_path: Path) -> 
         "",
         'print(f"\\nRollback complete: {len(ops)} operations reversed.")',
     ]
-    
+
     script_path.write_text("\n".join(lines), encoding="utf-8")
     log.info(f"Rollback script written: {script_path}")
 
@@ -440,7 +438,7 @@ def print_move_summary(
 ) -> None:
     """
     Print summary of move operations.
-    
+
     Args:
         log_rows: List of log row dicts
         commit: Whether this was a live run
@@ -449,35 +447,35 @@ def print_move_summary(
     """
     counts: Dict[str, int] = defaultdict(int)
     total_bytes = 0
-    
+
     for r in log_rows:
         counts[r["status"]] += 1
         try:
             total_bytes += int(r.get("size_bytes") or 0)
-        except (ValueError, TypeError):
-            pass
-    
+        except (ValueError, TypeError) as exc:
+            log.debug("Ignoring invalid size_bytes value %r: %s", r.get("size_bytes"), exc)
+
     mode = "⚡ LIVE RUN" if commit else "👁  DRY-RUN"
-    
+
     print(f"\n{'─'*60}")
     print(f"  KERNEL FILE MOVER v{VERSION} — {mode}")
     print(f"{'─'*60}")
     print(f"  Files planned  : {len(log_rows):,}")
     print(f"  Data volume    : {human_size(total_bytes)}")
     print()
-    
+
     for status in ("MOVED", "COPIED", "DRY-RUN", "SKIPPED", "FAILED"):
         if counts[status]:
             icon = "✓" if status in ("MOVED", "COPIED") else "→" if status == "DRY-RUN" else "⊘"
             print(f"  {icon} {status:<12} : {counts[status]:,}")
-    
+
     print(f"  Time           : {elapsed:.2f}s")
     print()
-    
+
     if not commit:
         print("  ⟶ This was a dry-run (no files moved).")
         print("     Review the log CSV, then re-run with --commit to execute.")
-    
+
     print(f"  Kernel root    : {kernel_root}")
     print(f"{'─'*60}\n")
 
@@ -489,29 +487,29 @@ def print_destination_preview(
 ) -> None:
     """
     Preview first N planned moves.
-    
+
     Args:
         log_rows: List of log row dicts
         kernel_root: KERNEL root directory path
         preview_count: How many to show (default 20)
     """
     dry_runs = [r for r in log_rows if r["status"] == "DRY-RUN"][:preview_count]
-    
+
     if not dry_runs:
         return
-    
+
     root_str = str(kernel_root).replace("\\", "/")
     total_dry = len([r for r in log_rows if r["status"] == "DRY-RUN"])
-    
+
     print(f"\n  First {min(preview_count, len(dry_runs))} planned moves (of {total_dry:,}):")
     print(f"  {'Filename':<35} {'→  Destination (relative)'}")
     print(f"  {'─'*34}  {'─'*35}")
-    
+
     for r in dry_runs:
         dest = r["destination"].replace("\\", "/").replace(root_str, "")
         fname = r["filename"][:33]
         print(f"  {fname:<35}  {dest}")
-    
+
     print()
 
 
@@ -530,7 +528,7 @@ def parse_args() -> argparse.Namespace:
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    
+
     parser.add_argument(
         "classified_csv",
         help="Path to classified_*.csv (output from file_classifier_v2.py)",
@@ -563,37 +561,37 @@ def parse_args() -> argparse.Namespace:
         choices=["text", "json"],
         help="Log format (default: text)",
     )
-    
+
     return parser.parse_args()
 
 
 def main() -> int:
     """
     Main entry point.
-    
+
     Returns:
         Exit code (0 for success, 1 for errors)
     """
     args = parse_args()
-    
+
     # Setup logging
     setup_global_logger(
         level=args.log_level,
         format_type=args.log_format,
     )
-    
+
     log.info(f"KERNEL File Mover v{VERSION} starting")
     log.debug(f"Kernel root: {args.kernel}")
     log.debug(f"Commit mode: {args.commit}")
-    
+
     # Validate inputs
     classified_csv = Path(args.classified_csv)
     if not classified_csv.exists():
         log.error(f"Classified CSV not found: {classified_csv}")
         return 1
-    
+
     kernel_root = args.kernel
-    
+
     # Load CSV
     log.info(f"Reading classified CSV: {classified_csv}")
     try:
@@ -603,33 +601,33 @@ def main() -> int:
     except Exception as e:
         log.error(f"Failed to read CSV: {e}")
         return 1
-    
+
     if not rows:
         log.warning("No rows in classified CSV")
         return 0
-    
+
     log.info(f"Found {len(rows)} files to process")
-    
+
     # Create output paths
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     log_path = Path(f"move_log_{timestamp}.csv")
     rollback_path = Path(f"undo_{timestamp}.py")
-    
+
     # Create KERNEL structure
     kernel_root.mkdir(parents=True, exist_ok=True)
     for subdir in SCAFFOLD_DIRS:
         (kernel_root / subdir).mkdir(parents=True, exist_ok=True)
-    
+
     # Process files
     log.info("Processing files...")
     start = datetime.now()
-    
+
     try:
         from tqdm import tqdm
         iterator = tqdm(rows, unit="file", desc="Processing", ncols=80)
     except ImportError:
         iterator = rows
-    
+
     log_rows = []
     for row in iterator:
         log_row = process_file(
@@ -639,25 +637,25 @@ def main() -> int:
             delete_after_verify=args.delete_after_verify,
         )
         log_rows.append(log_row)
-    
+
     elapsed = (datetime.now() - start).total_seconds()
-    
+
     # Write move log
     with open(log_path, "w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=LOG_FIELDNAMES)
         writer.writeheader()
         writer.writerows(log_rows)
-    
+
     log.info(f"Move log written: {log_path}")
-    
+
     # Write rollback script if commit
     if args.commit:
         write_rollback_script(log_rows, rollback_path)
-    
+
     # Print reports
     print_destination_preview(log_rows, kernel_root)
     print_move_summary(log_rows, args.commit, elapsed, kernel_root)
-    
+
     # Print any failures
     failed = [r for r in log_rows if r["status"] == "FAILED"]
     if failed:
@@ -668,16 +666,16 @@ def main() -> int:
         if len(failed) > 10:
             print(f"     ... and {len(failed)-10} more")
         print()
-    
+
     print(f"  Log  → {log_path}")
     if args.commit and rollback_path.exists():
         print(f"  Undo → {rollback_path}  (run this to reverse all moves)\n")
-    
+
     # Get performance metrics
     metrics = PerformanceMetrics.get_instance()
     if metrics.timings:
         log.debug(f"Performance metrics:\n{metrics.report()}")
-    
+
     log.info("File mover completed successfully")
     return 0
 

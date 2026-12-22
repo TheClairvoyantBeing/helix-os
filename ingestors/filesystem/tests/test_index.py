@@ -5,7 +5,6 @@ Tests SQLite FTS5 indexing, CSV ingestion, and search functionality.
 """
 
 import pytest
-import sqlite3
 import csv
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -30,7 +29,7 @@ def test_db():
 def sample_csv(tmp_path):
     """Create a sample classified CSV file."""
     csv_file = tmp_path / "classified.csv"
-    
+
     rows = [
         {
             "path": "/files/document1.pdf",
@@ -87,12 +86,12 @@ def sample_csv(tmp_path):
             "intelligence_level": "medium",
         },
     ]
-    
+
     with open(csv_file, "w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=rows[0].keys())
         writer.writeheader()
         writer.writerows(rows)
-    
+
     return csv_file
 
 
@@ -102,13 +101,13 @@ class TestDatabaseSetup:
     def test_open_db_creates_schema(self, test_db):
         """Opening DB should create schema and tables."""
         conn, _ = test_db
-        
+
         # Check files table exists
         cursor = conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='files'"
         )
         assert cursor.fetchone() is not None
-        
+
         # Check FTS5 table exists
         cursor = conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='files_fts'"
@@ -122,11 +121,11 @@ class TestIngestion:
     def test_ingest_csv(self, test_db, sample_csv):
         """Should ingest CSV correctly."""
         conn, _ = test_db
-        
+
         count = ingest_csv(conn, sample_csv)
-        
+
         assert count == 3
-        
+
         # Verify data in database
         rows = conn.execute("SELECT COUNT(*) as cnt FROM files").fetchone()
         assert rows["cnt"] == 3
@@ -134,21 +133,21 @@ class TestIngestion:
     def test_ingest_csv_idempotent(self, test_db, sample_csv):
         """Re-ingesting should be safe (idempotent)."""
         conn, _ = test_db
-        
+
         ingest_csv(conn, sample_csv)
         ingest_csv(conn, sample_csv)  # Ingest again
-        
+
         rows = conn.execute("SELECT COUNT(*) as cnt FROM files").fetchone()
         assert rows["cnt"] == 3  # Should still be 3, not 6
 
     def test_ingest_csv_empty(self, test_db, tmp_path):
         """Empty CSV should be handled."""
         conn, _ = test_db
-        
+
         empty_csv = tmp_path / "empty.csv"
         with open(empty_csv, "w", newline="", encoding="utf-8") as f:
             f.write("path,filename\n")  # Just header
-        
+
         count = ingest_csv(conn, empty_csv)
         assert count == 0
 
@@ -160,9 +159,9 @@ class TestFTSSearch:
         """Basic FTS search should work."""
         conn, _ = test_db
         ingest_csv(conn, sample_csv)
-        
+
         hits = fts_search(conn, "neural networks")
-        
+
         assert len(hits) > 0
         assert any(h["filename"] == "document1.pdf" for h in hits)
 
@@ -170,7 +169,7 @@ class TestFTSSearch:
         """Empty query should return no results."""
         conn, _ = test_db
         ingest_csv(conn, sample_csv)
-        
+
         hits = fts_search(conn, "")
         assert hits == []
 
@@ -178,9 +177,9 @@ class TestFTSSearch:
         """Should filter by category."""
         conn, _ = test_db
         ingest_csv(conn, sample_csv)
-        
+
         hits = fts_search(conn, "model", category="Code")
-        
+
         assert len(hits) > 0
         assert all(h["category"] == "Code" for h in hits)
 
@@ -188,7 +187,7 @@ class TestFTSSearch:
         """Query with no results should return empty list."""
         conn, _ = test_db
         ingest_csv(conn, sample_csv)
-        
+
         hits = fts_search(conn, "nonexistentquery123")
         assert hits == []
 
@@ -196,7 +195,7 @@ class TestFTSSearch:
         """Should respect limit parameter."""
         conn, _ = test_db
         ingest_csv(conn, sample_csv)
-        
+
         hits = fts_search(conn, "model dataset paper", limit=1)
         assert len(hits) <= 1
 
@@ -207,26 +206,26 @@ class TestMetadata:
     def test_save_and_get_meta(self, test_db):
         """Should save and retrieve metadata."""
         conn, _ = test_db
-        
+
         save_meta(conn, "test_key", "test_value")
         value = get_meta(conn, "test_key")
-        
+
         assert value == "test_value"
 
     def test_get_missing_meta(self, test_db):
         """Getting missing key should return None."""
         conn, _ = test_db
-        
+
         value = get_meta(conn, "nonexistent_key")
         assert value is None
 
     def test_update_meta(self, test_db):
         """Updating metadata should work."""
         conn, _ = test_db
-        
+
         save_meta(conn, "key", "value1")
         save_meta(conn, "key", "value2")
-        
+
         value = get_meta(conn, "key")
         assert value == "value2"
 
@@ -238,7 +237,7 @@ class TestIndexStats:
         """Should count files correctly."""
         conn, _ = test_db
         ingest_csv(conn, sample_csv)
-        
+
         row = conn.execute("SELECT COUNT(*) as cnt FROM files").fetchone()
         assert row["cnt"] == 3
 
@@ -246,11 +245,11 @@ class TestIndexStats:
         """Should track categories."""
         conn, _ = test_db
         ingest_csv(conn, sample_csv)
-        
+
         rows = conn.execute(
             "SELECT category FROM files GROUP BY category"
         ).fetchall()
-        
+
         categories = [r["category"] for r in rows]
         assert "Document" in categories
         assert "Code" in categories
@@ -260,11 +259,11 @@ class TestIndexStats:
         """Should track duplicates."""
         conn, _ = test_db
         ingest_csv(conn, sample_csv)
-        
+
         row = conn.execute(
             "SELECT COUNT(*) as cnt FROM files WHERE is_duplicate = 'DUPLICATE'"
         ).fetchone()
-        
+
         assert row["cnt"] == 0  # Sample has no duplicates
 
 

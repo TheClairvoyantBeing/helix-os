@@ -1,9 +1,10 @@
 name: Build and Release Executables
 
 on:
-  push:
-    tags:
-      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:

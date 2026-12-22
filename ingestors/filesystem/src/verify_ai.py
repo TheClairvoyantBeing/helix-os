@@ -1,10 +1,9 @@
 import requests
-import json
 
 def test_model(model, prompt):
     print(f"Testing {model}...")
     try:
-        r = requests.post("http://localhost:11434/api/generate", 
+        r = requests.post("http://localhost:11434/api/generate",
                           json={"model": model, "prompt": prompt, "stream": False},
                           timeout=30)
         if r.status_code == 200:
@@ -19,7 +18,7 @@ def test_model(model, prompt):
 if __name__ == "__main__":
     t1 = test_model("mistral", "Hello, are you ready to organize files?")
     t2 = test_model("llava", "Describe this image: [test prompt]")
-    
+
     if t1 and t2:
         print("\nAll AI models are routed and functional.")
     else:

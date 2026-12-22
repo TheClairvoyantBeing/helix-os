@@ -46,7 +46,7 @@ def classify_file(filepath: Path) -> str:
             return cat
     return "Miscellaneous"
 
-def organize_file(filepath: Path, base_target_dir: Path) -> dict:
+def organize_file(filepath: Path, base_target_dir: Path) -> dict[str, str] | None:
     """Moves a file into its classified category folder and logs to journal for 100% undo."""
     filepath = Path(filepath)
     if not filepath.exists():

@@ -5,7 +5,7 @@ Shared utilities for KERNEL: retry logic, validation, file operations, etc.
 
 Usage:
     from utils import retry, human_size, validate_csv
-    
+
     @retry(max_attempts=3, backoff=2)
     def my_api_call():
         ...
@@ -17,7 +17,7 @@ import time
 import hashlib
 import subprocess
 from pathlib import Path
-from typing import Callable, Any, Optional, TypeVar
+from typing import Callable, Any, TypeVar
 from functools import wraps
 from datetime import datetime
 
@@ -285,8 +285,8 @@ def get_tree_size(path: Path) -> int:
         for entry in path.rglob("*"):
             if entry.is_file():
                 total += entry.stat().st_size
-    except Exception:
-        pass
+    except Exception as exc:
+        log.debug("Failed to compute directory size for %s: %s", path, exc)
     return total
 
 

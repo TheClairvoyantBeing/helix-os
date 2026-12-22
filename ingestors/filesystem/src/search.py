@@ -52,9 +52,7 @@ from pathlib import Path
 from datetime import datetime
 from typing import Optional, Dict, List, Tuple, Any
 
-from config import Config
 from logger import get_logger, setup_global_logger
-from utils import human_size
 from performance import time_it, PerformanceMetrics
 
 log = get_logger(__name__)
@@ -123,13 +121,13 @@ def colorize_category(category: str) -> str:
 def open_db(db_path: Path) -> sqlite3.Connection:
     """
     Open SQLite database.
-    
+
     Args:
         db_path: Path to kernel.db
-    
+
     Returns:
         SQLite connection object
-    
+
     Raises:
         SystemExit: If database not found
     """
@@ -140,7 +138,7 @@ def open_db(db_path: Path) -> sqlite3.Connection:
             f"  Build it first: python file_index.py build classified.csv\n"
         )
         sys.exit(1)
-    
+
     conn = sqlite3.connect(str(db_path))
     conn.row_factory = sqlite3.Row
     log.debug(f"Opened database: {db_path}")
@@ -158,7 +156,7 @@ def build_search_query(
 ) -> Tuple[str, Tuple, str, Tuple]:
     """
     Build FTS5 and LIKE fallback SQL queries with filters.
-    
+
     Args:
         query: Search query string
         category: Category filter
@@ -166,18 +164,18 @@ def build_search_query(
         after: Date threshold (YYYY-MM-DD)
         before: Date threshold (YYYY-MM-DD)
         limit: Max results to return
-    
+
     Returns:
         Tuple of (fts_sql, fts_params, like_sql, like_params)
     """
     filter_clauses: List[str] = []
     filter_params: List[Any] = []
-    
+
     # Category filter
     if category:
         filter_clauses.append("f.category LIKE ?")
         filter_params.append(f"%{category}%")
-    
+
     # Extension filter
     if extensions:
         placeholders = ",".join("?" for _ in extensions)
@@ -185,26 +183,26 @@ def build_search_query(
         filter_params.extend(
             ("." + ext.lstrip(".").lower()) for ext in extensions
         )
-    
+
     # Date filters
     if after:
         filter_clauses.append("f.modified >= ?")
         filter_params.append(after)
-    
+
     if before:
         filter_clauses.append("f.modified <= ?")
         filter_params.append(before + " 23:59:59")
-    
+
     where_extra = (
         (" AND " + " AND ".join(filter_clauses))
         if filter_clauses
         else ""
     )
-    
+
     # Sanitize query for FTS5
     safe_query = re.sub(r'["\(\)\*\:\^]', " ", query).strip()
     fts_match = f'"{safe_query}"'
-    
+
     fts_sql = f"""
         SELECT
             f.id, f.path, f.filename, f.extension, f.category, f.subcategory,
@@ -217,9 +215,9 @@ def build_search_query(
         ORDER BY score
         LIMIT ?
     """
-    
+
     fts_params = (fts_match, *filter_params, limit)
-    
+
     # LIKE fallback
     like_q = f"%{query}%"
     like_sql = f"""
@@ -239,9 +237,9 @@ def build_search_query(
         ORDER BY filename
         LIMIT ?
     """
-    
+
     like_params = (like_q, like_q, like_q, like_q, like_q, *filter_params, limit)
-    
+
     return fts_sql, fts_params, like_sql, like_params
 
 # ─── Search Execution ─────────────────────────────────────────────────────────
@@ -258,7 +256,7 @@ def run_search(
 ) -> Tuple[List[Dict[str, Any]], str]:
     """
     Execute search with FTS5 and LIKE fallback.
-    
+
     Args:
         conn: SQLite connection
         query: Search query
@@ -267,17 +265,17 @@ def run_search(
         after: Date filter (after)
         before: Date filter (before)
         limit: Max results
-    
+
     Returns:
         Tuple of (results list, method used: 'fts' or 'like')
     """
     if not query.strip():
         return [], "none"
-    
+
     fts_sql, fts_params, like_sql, like_params = build_search_query(
         query, category, extensions, after, before, limit
     )
-    
+
     # Try FTS5 first
     try:
         rows = conn.execute(fts_sql, fts_params).fetchall()
@@ -286,7 +284,7 @@ def run_search(
             return [dict(r) for r in rows], "fts"
     except sqlite3.OperationalError as e:
         log.warning(f"FTS5 query failed: {e}, falling back to LIKE")
-    
+
     # Fallback to LIKE
     try:
         rows = conn.execute(like_sql, like_params).fetchall()
@@ -306,7 +304,7 @@ def render_card_results(
 ) -> None:
     """
     Display results in rich card layout.
-    
+
     Args:
         hits: List of search result records
         query: Original search query
@@ -316,14 +314,14 @@ def render_card_results(
     if not hits:
         print(f"\n  {dim('No results for')} {repr(query)}\n")
         return
-    
+
     header = (
         f"\n  {bold(str(len(hits)))} result{'s' if len(hits) != 1 else ''} "
         f"for {cyan(repr(query))} "
         f"{dim(f'({method}, {elapsed_ms:.0f} ms)')}\n"
     )
     print(header)
-    
+
     for i, h in enumerate(hits, 1):
         fname = h.get("filename") or Path(h["path"]).name
         cat = h.get("category", "") or "Other"
@@ -333,22 +331,22 @@ def render_card_results(
         size = h.get("size_human", "") or ""
         modified = (h.get("modified", "") or "")[:10]
         path = h.get("path", "")
-        
+
         # Line 1: Index + filename
         print(f"  {bold(cyan(f'{i:>2}.'))}" f"  {bold(fname)}")
-        
+
         # Line 2: Category + metadata
         cat_str = colorize_category(cat)
         sub_str = dim(f" / {subcat}") if subcat else ""
         meta = dim("  ".join(filter(None, [size, modified])))
         print(f"       {cat_str}{sub_str}   {meta}")
-        
+
         # Line 3: Tags
         if tags:
             tag_list = [t.strip() for t in tags.split(",") if t.strip()][:6]
             tag_str = "  ".join(dim(f"#{t}") for t in tag_list)
             print(f"       {tag_str}")
-        
+
         # Line 4: Summary
         if summary:
             wrapped = textwrap.fill(
@@ -358,7 +356,7 @@ def render_card_results(
                 subsequent_indent="       ",
             )
             print(yellow(wrapped))
-        
+
         # Line 5: Path
         short_path = path if len(path) <= 70 else "…" + path[-68:]
         print(f"       {dim(short_path)}\n")
@@ -371,32 +369,32 @@ def render_compact_results(
 ) -> None:
     """
     Display results in compact one-line format.
-    
+
     Args:
         hits: List of search result records
         query: Original search query
         elapsed_ms: Query execution time in milliseconds
     """
     print(f"\n  {len(hits)} hit(s) for {repr(query)}  ({elapsed_ms:.0f} ms)\n")
-    
+
     for i, h in enumerate(hits, 1):
         fname = h.get("filename") or Path(h["path"]).name
         cat = (h.get("category") or "")[:12]
         summary = (h.get("summary") or "")[:55]
         print(f"  {i:>2}.  {fname:<35}  {cat:<12}  {summary}")
-    
+
     print()
 
 
 def render_json_results(hits: List[Dict[str, Any]]) -> None:
     """
     Output results as JSON for scripting.
-    
+
     Args:
         hits: List of search result records
     """
     output: List[Dict[str, Any]] = []
-    
+
     for h in hits:
         output.append({
             "path": h.get("path", ""),
@@ -408,7 +406,7 @@ def render_json_results(hits: List[Dict[str, Any]]) -> None:
             "size": h.get("size_human", ""),
             "modified": h.get("modified", ""),
         })
-    
+
     print(json.dumps(output, indent=2, ensure_ascii=False))
 
 # ─── Statistics ────────────────────────────────────────────────────────────────
@@ -416,7 +414,7 @@ def render_json_results(hits: List[Dict[str, Any]]) -> None:
 def show_index_stats(conn: sqlite3.Connection, db_path: Path) -> None:
     """
     Display index statistics and health information.
-    
+
     Args:
         conn: SQLite connection
         db_path: Path to the database file
@@ -430,14 +428,14 @@ def show_index_stats(conn: sqlite3.Connection, db_path: Path) -> None:
             SUM(size_bytes) AS total_bytes
         FROM files
     """).fetchone()
-    
+
     last_build = conn.execute(
         "SELECT value FROM index_meta WHERE key = 'last_build'"
     ).fetchone()
     built = last_build["value"] if last_build else "unknown"
-    
+
     total_gb = (stats["total_bytes"] or 0) / 1_073_741_824
-    
+
     categories = conn.execute("""
         SELECT category, COUNT(*) AS count
         FROM files
@@ -445,7 +443,7 @@ def show_index_stats(conn: sqlite3.Connection, db_path: Path) -> None:
         ORDER BY count DESC
         LIMIT 12
     """).fetchall()
-    
+
     print(f"\n  {bold('KERNEL Index')}  {dim(str(db_path))}")
     print(f"  {dim('─' * 56)}")
     print(f"  Last built    {built}")
@@ -454,13 +452,13 @@ def show_index_stats(conn: sqlite3.Connection, db_path: Path) -> None:
     print(f"  With summary  {stats['with_summary']:,}")
     print(f"  Duplicates    {stats['duplicates']:,}")
     print(f"  {dim('─' * 56)}")
-    
+
     for row in categories:
         count = row["count"]
         bar = "▪" * min(24, int(count / max(1, stats["files"] / 24)))
         cat_color = colorize_category(row["category"])
         print(f"  {cat_color:<28}  {count:>5,}  {dim(bar)}")
-    
+
     print()
 
 # ─── OS Operations ────────────────────────────────────────────────────────────
@@ -468,7 +466,7 @@ def show_index_stats(conn: sqlite3.Connection, db_path: Path) -> None:
 def open_in_explorer(path_str: str) -> None:
     """
     Open file location in Windows Explorer.
-    
+
     Args:
         path_str: File path to open
     """
@@ -477,7 +475,7 @@ def open_in_explorer(path_str: str) -> None:
         log.warning(f"File not found: {path_str}")
         print(f"  {red('Not found:')} {path_str}")
         return
-    
+
     try:
         subprocess.Popen(["explorer", "/select,", str(p)], shell=True)
         log.info(f"Opened in explorer: {p.name}")
@@ -490,7 +488,7 @@ def open_in_explorer(path_str: str) -> None:
 def copy_to_clipboard(path_str: str) -> None:
     """
     Copy file path to Windows clipboard.
-    
+
     Args:
         path_str: File path to copy
     """
@@ -533,7 +531,7 @@ REPL_HELP = """
 def run_repl(conn: sqlite3.Connection) -> None:
     """
     Run interactive search REPL.
-    
+
     Args:
         conn: SQLite connection
     """
@@ -542,7 +540,7 @@ def run_repl(conn: sqlite3.Connection) -> None:
         f"\n  {bold(cyan('KERNEL Search'))}  "
         f"{dim('v' + VERSION + '  —  type :help for commands')}\n"
     )
-    
+
     last_hits: List[Dict[str, Any]] = []
     filters: Dict[str, Any] = {
         "category": None,
@@ -553,7 +551,7 @@ def run_repl(conn: sqlite3.Connection) -> None:
     limit = DEFAULT_LIMIT
     compact = False
     as_json = False
-    
+
     while True:
         # Build prompt showing active filters
         active = []
@@ -565,31 +563,31 @@ def run_repl(conn: sqlite3.Connection) -> None:
             active.append(f">{filters['after']}")
         if filters["before"]:
             active.append(f"<{filters['before']}")
-        
+
         prefix = dim(f"[{' '.join(active)}] ") if active else ""
-        
+
         try:
             raw = input(f"{cyan('›')} {prefix}").strip()
         except (EOFError, KeyboardInterrupt):
             print(f"\n  {dim('Bye.')}\n")
             break
-        
+
         if not raw:
             continue
-        
+
         # Commands
         if raw in (":q", ":quit", "exit", "quit"):
             print(f"\n  {dim('Bye.')}\n")
             break
-        
+
         if raw == ":help":
             print(REPL_HELP)
             continue
-        
+
         if raw == ":stats":
             show_index_stats(conn, Path(conn.execute("PRAGMA database_list").fetchone()[2]))
             continue
-        
+
         if raw == ":clear":
             filters = {
                 "category": None,
@@ -599,17 +597,17 @@ def run_repl(conn: sqlite3.Connection) -> None:
             }
             print(dim("  Filters cleared."))
             continue
-        
+
         if raw == ":compact":
             compact = not compact
             print(dim(f"  View → {'compact' if compact else 'cards'}"))
             continue
-        
+
         if raw == ":json":
             as_json = not as_json
             print(dim(f"  Output → {'JSON' if as_json else 'cards'}"))
             continue
-        
+
         if raw.startswith(":limit "):
             try:
                 limit = int(raw.split()[1])
@@ -617,27 +615,27 @@ def run_repl(conn: sqlite3.Connection) -> None:
             except (ValueError, IndexError):
                 print(red("  Usage: :limit <number>"))
             continue
-        
+
         if raw.startswith(":cat "):
             filters["category"] = raw[5:].strip() or None
             print(dim(f"  Category → {filters['category']}"))
             continue
-        
+
         if raw.startswith(":ext "):
             filters["extensions"] = raw[5:].split() or None
             print(dim(f"  Extensions → {filters['extensions']}"))
             continue
-        
+
         if raw.startswith(":after "):
             filters["after"] = raw[7:].strip()
             print(dim(f"  After → {filters['after']}"))
             continue
-        
+
         if raw.startswith(":before "):
             filters["before"] = raw[8:].strip()
             print(dim(f"  Before → {filters['before']}"))
             continue
-        
+
         if raw.startswith(":open "):
             try:
                 idx = int(raw.split()[1]) - 1
@@ -648,7 +646,7 @@ def run_repl(conn: sqlite3.Connection) -> None:
             except (ValueError, IndexError):
                 print(red("  Usage: :open <N>"))
             continue
-        
+
         if raw.startswith(":copy "):
             try:
                 idx = int(raw.split()[1]) - 1
@@ -659,14 +657,14 @@ def run_repl(conn: sqlite3.Connection) -> None:
             except (ValueError, IndexError):
                 print(red("  Usage: :copy <N>"))
             continue
-        
+
         # Run search
         t0 = datetime.now()
         hits, method = run_search(conn, raw, limit=limit, **filters)
         elapsed_ms = (datetime.now() - t0).total_seconds() * 1000
-        
+
         last_hits = hits
-        
+
         if as_json:
             render_json_results(hits)
         elif compact:
@@ -697,7 +695,7 @@ def build_parser() -> argparse.ArgumentParser:
             "  Set-Alias kf kfind\n"
         ),
     )
-    
+
     parser.add_argument(
         "query",
         nargs="*",
@@ -774,47 +772,47 @@ def build_parser() -> argparse.ArgumentParser:
         action="version",
         version=f"search {VERSION}",
     )
-    
+
     return parser
 
 
 def main() -> int:
     """
     Main entry point.
-    
+
     Returns:
         Exit code (0 for success, 1 for errors)
     """
     parser = build_parser()
     args = parser.parse_args()
-    
+
     # Setup logging
     setup_global_logger(level=args.log_level, format_type="text")
-    
+
     log.info(f"KERNEL Search v{VERSION}")
     log.debug(f"Database: {args.db}")
-    
+
     conn = open_db(Path(args.db))
-    
+
     # Stats mode
     if args.stats:
         log.info("Showing index statistics")
         show_index_stats(conn, Path(args.db))
         conn.close()
         return 0
-    
+
     # No query → REPL mode
     if not args.query:
         run_repl(conn)
         conn.close()
         return 0
-    
+
     # Direct search mode
     query = " ".join(args.query)
     log.info(f"Executing search: {query}")
-    
+
     t0 = datetime.now()
-    
+
     hits, method = run_search(
         conn,
         query,
@@ -824,10 +822,10 @@ def main() -> int:
         before=args.before,
         limit=args.limit,
     )
-    
+
     elapsed_ms = (datetime.now() - t0).total_seconds() * 1000
     conn.close()
-    
+
     # Render results
     if args.json:
         render_json_results(hits)
@@ -835,13 +833,13 @@ def main() -> int:
         render_compact_results(hits, query, elapsed_ms)
     else:
         render_card_results(hits, query, method, elapsed_ms)
-    
+
     # Post-search actions
     if hits:
         if args.open:
             idx = min(args.open - 1, len(hits) - 1)
             open_in_explorer(hits[idx]["path"])
-        
+
         if args.copy:
             idx = min(args.copy - 1, len(hits) - 1)
             copy_to_clipboard(hits[idx]["path"])
@@ -850,12 +848,12 @@ def main() -> int:
             f"  {dim('Tip: try broader terms, or check')} "
             f"{cyan('python search.py --stats')}\n"
         )
-    
+
     # Performance metrics
     metrics = PerformanceMetrics.get_instance()
     if metrics.timings:
         log.debug(f"Performance:\n{metrics.report()}")
-    
+
     log.info("Search completed")
     return 0
 

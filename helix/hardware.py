@@ -2,10 +2,13 @@
 # HELIX Personal Intelligence OS
 """Hardware detection and profiling module."""
 
-import subprocess
+import logging
 import os
 import platform
+import subprocess
 from dataclasses import dataclass
+
+logger = logging.getLogger(__name__)
 
 @dataclass
 class HardwareProfile:
@@ -59,8 +62,8 @@ class HardwareProbe:
                             # e.g., "16384 MiB"
                             vram_str = parts[1].strip().split()[0]
                             profile.vram_gb = float(vram_str) / 1024.0
-                        except ValueError:
-                            pass
+                        except ValueError as exc:
+                            logger.debug("Failed to parse GPU VRAM value %r: %s", parts[1], exc)
 
             # Get CUDA version
             result = subprocess.run(
@@ -74,8 +77,8 @@ class HardwareProbe:
                 # We could run nvcc or check driver_version. Let's just set a dummy cuda_version for now based on driver if we need it.
                 # Since we just need to detect *a* CUDA version for the tier, we'll mark it present.
                 profile.cuda_version = "present"
-        except (FileNotFoundError, subprocess.TimeoutExpired):
-            pass
+        except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
+            logger.debug("nvidia-smi unavailable or timed out: %s", exc)
 
         # Determine tier
         profile.tier = self._determine_tier(profile)

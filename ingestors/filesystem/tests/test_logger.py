@@ -11,19 +11,19 @@ from logger import get_logger, JSONFormatter, TextFormatter, setup_global_logger
 
 class TestGetLogger:
     """Test get_logger function."""
-    
+
     def test_get_logger_returns_logger(self):
         """Test get_logger returns a Logger instance."""
         log = get_logger("test")
         assert isinstance(log, logging.Logger)
         assert log.name == "test"
-    
+
     def test_multiple_calls_same_logger(self):
         """Test multiple calls return same logger."""
         log1 = get_logger("test_logger")
         log2 = get_logger("test_logger")
         assert log1 is log2
-    
+
     def test_logger_has_handlers(self):
         """Test logger has handlers configured."""
         log = get_logger("test_handler")
@@ -32,7 +32,7 @@ class TestGetLogger:
 
 class TestJSONFormatter:
     """Test JSONFormatter class."""
-    
+
     def test_json_formatter_creates_json(self):
         """Test JSONFormatter outputs JSON."""
         formatter = JSONFormatter()
@@ -48,7 +48,7 @@ class TestJSONFormatter:
         output = formatter.format(record)
         assert '"level": "INFO"' in output
         assert '"message": "Test message"' in output
-    
+
     def test_json_formatter_includes_timestamp(self):
         """Test JSONFormatter includes timestamp."""
         formatter = JSONFormatter()
@@ -67,7 +67,7 @@ class TestJSONFormatter:
 
 class TestTextFormatter:
     """Test TextFormatter class."""
-    
+
     def test_text_formatter_creates_text(self):
         """Test TextFormatter outputs readable text."""
         formatter = TextFormatter()
@@ -88,7 +88,7 @@ class TestTextFormatter:
 
 class TestSetupGlobalLogger:
     """Test setup_global_logger function."""
-    
+
     def test_setup_changes_global_logger(self):
         """Test setup_global_logger configures root logger."""
         setup_global_logger(level="DEBUG", fmt="text")

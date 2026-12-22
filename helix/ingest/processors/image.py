@@ -32,8 +32,8 @@ class ImageProcessor(BaseProcessor, mime_patterns=["image/jpeg", "image/png", "i
                         metadata["make"] = exif_dict["0th"][piexif.ImageIFD.Make].decode('utf-8', 'ignore')
                     if "0th" in exif_dict and piexif.ImageIFD.Model in exif_dict["0th"]:
                         metadata["model"] = exif_dict["0th"][piexif.ImageIFD.Model].decode('utf-8', 'ignore')
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("Failed to extract EXIF metadata from %s: %s", path, exc)
 
         except Exception as e:
             logger.error(f"Error extracting Image metadata: {e}")

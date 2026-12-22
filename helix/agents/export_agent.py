@@ -30,29 +30,57 @@ class ExportAgent:
         self.export_dir = Path(config.vault.index_path).expanduser() / "exports"
         self.export_dir.mkdir(parents=True, exist_ok=True)
 
+    SALT_SIZE_BYTES = 32
+    NONCE_SIZE_BYTES = 12
+    KEY_SIZE_BYTES = 32
+    PBKDF2_ITERATIONS = 310_000
+    MIN_PASSPHRASE_LENGTH = 8
+
+    def _validate_passphrase(self, passphrase: str) -> bytes:
+        if not isinstance(passphrase, str) or len(passphrase) < self.MIN_PASSPHRASE_LENGTH:
+            raise ValueError(f"Export passphrase must be at least {self.MIN_PASSPHRASE_LENGTH} characters.")
+        return passphrase.encode("utf-8")
+
     def _derive_key(self, passphrase: str, salt: bytes) -> bytes:
+        passphrase_bytes = self._validate_passphrase(passphrase)
+        if len(salt) != self.SALT_SIZE_BYTES:
+            raise ValueError(f"Salt must be exactly {self.SALT_SIZE_BYTES} bytes.")
         kdf = PBKDF2HMAC(
             algorithm=hashes.SHA256(),
-            length=32,
+            length=self.KEY_SIZE_BYTES,
             salt=salt,
-            iterations=310_000,
-            backend=default_backend()
+            iterations=self.PBKDF2_ITERATIONS,
+            backend=default_backend(),
         )
-        return kdf.derive(passphrase.encode('utf-8'))
+        return kdf.derive(passphrase_bytes)
 
     def _encrypt_data(self, data: bytes, passphrase: str) -> tuple[bytes, bytes, bytes]:
-        salt = secrets.token_bytes(32)
+        salt = secrets.token_bytes(self.SALT_SIZE_BYTES)
         key = self._derive_key(passphrase, salt)
-        iv = secrets.token_bytes(12)  # 96-bit IV for GCM
+        if len(key) != self.KEY_SIZE_BYTES:
+            raise ValueError("Derived key length mismatch.")
+        iv = secrets.token_bytes(self.NONCE_SIZE_BYTES)  # 96-bit nonce for AES-GCM
+        if len(iv) != self.NONCE_SIZE_BYTES:
+            raise ValueError("Invalid AES-GCM nonce length.")
         aesgcm = AESGCM(key)
         ciphertext = aesgcm.encrypt(iv, data, None)
 
-        # Zero the key immediately
-        # Python doesn't perfectly guarantee zeroing primitive bytes, but we try via bytearray replacement in theory
-        # Actually doing standard cryptographic overwrite:
-        key = b'\x00' * 32 # Help GC, prevent accidental leak
+        # Best-effort reference clearing for derived key material
+        key = b"\x00" * self.KEY_SIZE_BYTES
 
         return salt, iv, ciphertext
+
+    def _decrypt_data(self, salt: bytes, iv: bytes, ciphertext: bytes, passphrase: str) -> bytes:
+        if len(iv) != self.NONCE_SIZE_BYTES:
+            raise ValueError(f"AES-GCM nonce must be exactly {self.NONCE_SIZE_BYTES} bytes.")
+        if len(ciphertext) < 16:
+            raise ValueError("Ciphertext is too short to contain a valid AES-GCM authentication tag.")
+        key = self._derive_key(passphrase, salt)
+        aesgcm = AESGCM(key)
+        try:
+            return aesgcm.decrypt(iv, ciphertext, None)
+        finally:
+            key = b"\x00" * self.KEY_SIZE_BYTES
 
     async def create_export(self, job_id: str, file_ids: list[str], passphrase: str) -> None:
         """Runs the export creation in a background thread."""

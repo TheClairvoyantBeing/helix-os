@@ -16,18 +16,15 @@ Features:
   - Log viewer
 """
 
-import json
 import sqlite3
 from pathlib import Path
-from datetime import datetime, timedelta
-from functools import lru_cache
 
 from flask import Flask, render_template_string, jsonify, request
 import psutil
 
 from config import Config
 from logger import get_logger
-from utils import human_size, read_json, read_csv_dict
+from utils import human_size
 
 log = get_logger(__name__)
 
@@ -118,7 +115,7 @@ DASHBOARD_HTML = """
         <h1>🧠 KERNEL Dashboard</h1>
         <p>File organization pipeline monitoring</p>
     </header>
-    
+
     <div class="container">
         <!-- System Stats -->
         <div class="grid" id="stats-grid">
@@ -139,7 +136,7 @@ DASHBOARD_HTML = """
                 <div id="index-status" class="status warning">Checking...</div>
             </div>
         </div>
-        
+
         <!-- File Statistics -->
         <h2>📊 File Statistics</h2>
         <div class="grid" id="file-stats-grid">
@@ -156,7 +153,7 @@ DASHBOARD_HTML = """
                 <div class="stat-value" id="total-categories">--</div>
             </div>
         </div>
-        
+
         <!-- Category Breakdown -->
         <h2>📁 By Category</h2>
         <table id="category-table">
@@ -172,16 +169,16 @@ DASHBOARD_HTML = """
                 <tr><td colspan="4">Loading...</td></tr>
             </tbody>
         </table>
-        
+
         <!-- Search Interface -->
         <h2>🔍 Quick Search</h2>
         <div class="card">
-            <input type="text" id="search-input" placeholder="Search files..." 
-                   style="width: 100%; padding: 8px; border: 1px solid #30363d; 
+            <input type="text" id="search-input" placeholder="Search files..."
+                   style="width: 100%; padding: 8px; border: 1px solid #30363d;
                           background: #0d1117; color: #c9d1d9; border-radius: 4px;">
             <div id="search-results" style="margin-top: 10px;"></div>
         </div>
-        
+
         <!-- Controls -->
         <h2>🎮 Controls</h2>
         <div class="card">
@@ -191,7 +188,7 @@ DASHBOARD_HTML = """
             <div class="refresh-time" id="refresh-time">Auto-refreshing...</div>
         </div>
     </div>
-    
+
     <script>
         async function refreshData() {
             try {
@@ -200,20 +197,20 @@ DASHBOARD_HTML = """
                 const sys = await sysResp.json();
                 document.getElementById('memory').textContent = sys.memory_mb.toFixed(1) + ' MB';
                 document.getElementById('cpu').textContent = sys.cpu_percent.toFixed(1) + '%';
-                
+
                 // Status checks
                 const statusResp = await fetch('/api/status');
                 const status = await statusResp.json();
                 updateStatus('ollama-status', status.ollama_ok);
                 updateStatus('index-status', status.index_exists);
-                
+
                 // File stats
                 const filesResp = await fetch('/api/files');
                 const files = await filesResp.json();
                 document.getElementById('total-files').textContent = files.total_files.toLocaleString();
                 document.getElementById('total-size').textContent = files.total_size;
                 document.getElementById('total-categories').textContent = files.total_categories;
-                
+
                 // Category breakdown
                 const categoryBody = document.getElementById('category-tbody');
                 categoryBody.innerHTML = '';
@@ -228,15 +225,15 @@ DASHBOARD_HTML = """
                         categoryBody.innerHTML += row;
                     });
                 }
-                
-                document.getElementById('refresh-time').textContent = 
+
+                document.getElementById('refresh-time').textContent =
                     'Last refresh: ' + new Date().toLocaleTimeString();
-                
+
             } catch (error) {
                 console.error('Error refreshing data:', error);
             }
         }
-        
+
         function updateStatus(elementId, isOk) {
             const el = document.getElementById(elementId);
             if (isOk) {
@@ -247,14 +244,14 @@ DASHBOARD_HTML = """
                 el.textContent = '✗ Error';
             }
         }
-        
+
         async function searchFiles() {
             const query = document.getElementById('search-input').value;
             if (!query) {
                 document.getElementById('search-results').innerHTML = '';
                 return;
             }
-            
+
             try {
                 const resp = await fetch(`/api/search?q=${encodeURIComponent(query)}`);
                 const results = await resp.json();
@@ -270,18 +267,18 @@ DASHBOARD_HTML = """
                 console.error('Search error:', error);
             }
         }
-        
+
         function goToAuditor() {
             alert('Run: python src/file_auditor.py');
         }
-        
+
         function goToSearch() {
             alert('Run: python src/search.py');
         }
-        
+
         // Search on input
         document.getElementById('search-input').addEventListener('input', debounce(searchFiles, 300));
-        
+
         function debounce(fn, delay) {
             let timeoutId;
             return (...args) => {
@@ -289,7 +286,7 @@ DASHBOARD_HTML = """
                 timeoutId = setTimeout(() => fn(...args), delay);
             };
         }
-        
+
         // Initial load and auto-refresh
         refreshData();
         setInterval(refreshData, 30000); // Every 30 seconds
@@ -321,7 +318,7 @@ def api_system():
 def api_status():
     """Get system status."""
     from config import Config
-    
+
     # Check Ollama
     ollama_ok = False
     try:
@@ -330,11 +327,11 @@ def api_status():
         ollama_ok = resp.status_code == 200
     except Exception as exc:
         log.debug("Ollama status check failed: %s", exc)
-    
+
     # Check index
     index_path = Path(Config.DB_FILE)
     index_exists = index_path.exists()
-    
+
     return jsonify({
         'ollama_ok': ollama_ok,
         'index_exists': index_exists,
@@ -345,7 +342,7 @@ def api_status():
 def api_files():
     """Get file statistics."""
     db_path = Path(Config.DB_FILE)
-    
+
     if not db_path.exists():
         return jsonify({
             'total_files': 0,
@@ -353,24 +350,24 @@ def api_files():
             'total_categories': 0,
             'by_category': [],
         })
-    
+
     try:
         conn = sqlite3.connect(str(db_path))
         cursor = conn.cursor()
-        
+
         # Total files
         cursor.execute("SELECT COUNT(*), SUM(size_bytes) FROM files")
         total_files, total_bytes = cursor.fetchone()
         total_files = total_files or 0
         total_bytes = total_bytes or 0
-        
+
         # By category
         cursor.execute("""
             SELECT category, COUNT(*) as count, SUM(size_bytes) as size
             FROM files GROUP BY category ORDER BY count DESC LIMIT 10
         """)
         categories = cursor.fetchall()
-        
+
         by_category = [
             {
                 'category': cat[0] or 'Unknown',
@@ -380,16 +377,16 @@ def api_files():
             }
             for cat in categories
         ]
-        
+
         conn.close()
-        
+
         return jsonify({
             'total_files': total_files,
             'total_size': human_size(total_bytes),
             'total_categories': len(by_category),
             'by_category': by_category,
         })
-    
+
     except Exception as e:
         log.error(f"Error getting file stats: {e}")
         return jsonify({'error': str(e)}), 500
@@ -399,33 +396,33 @@ def api_files():
 def api_search():
     """Search files."""
     query = request.args.get('q', '')
-    
+
     if not query:
         return jsonify({'results': []})
-    
+
     db_path = Path(Config.DB_FILE)
     if not db_path.exists():
         return jsonify({'results': []})
-    
+
     try:
         conn = sqlite3.connect(str(db_path))
         cursor = conn.cursor()
-        
+
         # Simple full-text search
         cursor.execute("""
-            SELECT filename, path, category FROM files 
+            SELECT filename, path, category FROM files
             WHERE filename LIKE ? OR path LIKE ? OR category LIKE ?
             LIMIT 20
         """, (f'%{query}%', f'%{query}%', f'%{query}%'))
-        
+
         results = [
             {'filename': row[0], 'path': row[1], 'category': row[2]}
             for row in cursor.fetchall()
         ]
-        
+
         conn.close()
         return jsonify({'results': results})
-    
+
     except Exception as e:
         log.error(f"Search error: {e}")
         return jsonify({'results': []})
@@ -442,7 +439,7 @@ if __name__ == '__main__':
     ║  Press Ctrl+C to stop                  ║
     ╚════════════════════════════════════════╝
     """)
-    
+
     try:
         app.run(
             host='127.0.0.1',

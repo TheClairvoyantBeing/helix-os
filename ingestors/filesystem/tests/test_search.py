@@ -27,11 +27,11 @@ def test_db():
     """Create a temporary test database with sample data."""
     with TemporaryDirectory() as tmpdir:
         db_path = Path(tmpdir) / "test.db"
-        
+
         # Create database and schema
         conn = sqlite3.connect(str(db_path))
         conn.row_factory = sqlite3.Row
-        
+
         schema_sql = """
         CREATE TABLE files (
             id INTEGER PRIMARY KEY,
@@ -52,7 +52,7 @@ def test_db():
             classifier TEXT,
             indexed_at TEXT
         );
-        
+
         CREATE VIRTUAL TABLE files_fts USING fts5(
             filename,
             extension,
@@ -63,15 +63,15 @@ def test_db():
             content = 'files',
             content_rowid = 'id'
         );
-        
+
         CREATE TABLE index_meta (
             key TEXT PRIMARY KEY,
             value TEXT
         );
         """
-        
+
         conn.executescript(schema_sql)
-        
+
         # Insert test data
         test_data = [
             {
@@ -129,7 +129,7 @@ def test_db():
                 "indexed_at": datetime.now().isoformat(),
             },
         ]
-        
+
         for idx, row in enumerate(test_data, 1):
             conn.execute(
                 """
@@ -162,7 +162,7 @@ def test_db():
                     row["indexed_at"],
                 ),
             )
-            
+
             # Also insert into FTS
             conn.execute(
                 """
@@ -179,11 +179,11 @@ def test_db():
                     row["summary"],
                 ),
             )
-        
+
         conn.commit()
         conn.execute("INSERT OR REPLACE INTO index_meta(key, value) VALUES ('last_build', datetime('now'))")
         conn.commit()
-        
+
         yield conn, db_path
         conn.close()
 
@@ -196,7 +196,7 @@ class TestQueryBuilding:
         fts_sql, fts_params, like_sql, like_params = build_search_query(
             "test query", None, None, None, None, 20
         )
-        
+
         assert "MATCH" in fts_sql
         assert "fts_params" or len(fts_params) > 0
 
@@ -210,7 +210,7 @@ class TestQueryBuilding:
             before=None,
             limit=20,
         )
-        
+
         assert "category" in fts_sql.lower()
         assert "Document" in str(fts_params)
 
@@ -224,7 +224,7 @@ class TestQueryBuilding:
             before=None,
             limit=20,
         )
-        
+
         assert "extension IN" in fts_sql
         assert ".pdf" in fts_params
 
@@ -238,7 +238,7 @@ class TestQueryBuilding:
             before="2025-12-31",
             limit=20,
         )
-        
+
         assert "modified >=" in fts_sql
         assert "modified <=" in fts_sql
 
@@ -252,7 +252,7 @@ class TestQueryBuilding:
             None,
             20,
         )
-        
+
         # Special characters should be removed/escaped
         assert '("' not in fts_params[0]
 
@@ -263,9 +263,9 @@ class TestSearchExecution:
     def test_run_search_basic(self, test_db):
         """Basic search should return results."""
         conn, _ = test_db
-        
+
         hits, method = run_search(conn, "transformer")
-        
+
         assert len(hits) > 0
         assert any(h["filename"] == "transformer.pdf" for h in hits)
         assert method in ["fts", "like"]
@@ -273,54 +273,54 @@ class TestSearchExecution:
     def test_run_search_empty_query(self, test_db):
         """Empty query should return no results."""
         conn, _ = test_db
-        
+
         hits, method = run_search(conn, "")
-        
+
         assert hits == []
         assert method == "none"
 
     def test_run_search_with_filters(self, test_db):
         """Search with filters should work."""
         conn, _ = test_db
-        
+
         hits, method = run_search(
             conn,
             "python",
             category="Code",
         )
-        
+
         assert all(h["category"] == "Code" for h in hits)
 
     def test_run_search_with_limit(self, test_db):
         """Search should respect limit."""
         conn, _ = test_db
-        
+
         hits, method = run_search(
             conn,
             "dataset training features",
             limit=1,
         )
-        
+
         assert len(hits) <= 1
 
     def test_run_search_no_results(self, test_db):
         """Query with no matches should return empty."""
         conn, _ = test_db
-        
+
         hits, method = run_search(conn, "nonexistent_word_xyz")
-        
+
         assert hits == []
 
     def test_run_search_with_extension_filter(self, test_db):
         """Should filter by extension."""
         conn, _ = test_db
-        
+
         hits, method = run_search(
             conn,
             "data",
             extensions=["csv"],
         )
-        
+
         assert all(h["extension"] == ".csv" for h in hits)
 
 

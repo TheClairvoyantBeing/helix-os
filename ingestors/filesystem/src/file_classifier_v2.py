@@ -40,20 +40,41 @@ import requests
 from tqdm import tqdm
 
 # Optional heavy imports
-try: import fitz; HAS_PYMUPDF = True
-except ImportError: HAS_PYMUPDF = False
-try: from docx import Document as DocxDocument; HAS_DOCX = True
-except ImportError: HAS_DOCX = False
-try: from PIL import Image as PILImage; HAS_PILLOW = True
-except ImportError: HAS_PILLOW = False
-try: import cv2; HAS_OPENCV = True
-except ImportError: HAS_OPENCV = False
-try: import pandas as pd; HAS_PANDAS = True
-except ImportError: HAS_PANDAS = False
-try: from pptx import Presentation; HAS_PPTX = True
-except ImportError: HAS_PPTX = False
-try: from faster_whisper import WhisperModel; HAS_WHISPER = True
-except ImportError: HAS_WHISPER = False
+try:
+    import fitz  # noqa: F401
+    HAS_PYMUPDF = True
+except ImportError:
+    HAS_PYMUPDF = False
+try:
+    from docx import Document as DocxDocument  # noqa: F401
+    HAS_DOCX = True
+except ImportError:
+    HAS_DOCX = False
+try:
+    from PIL import Image  # noqa: F401
+    HAS_PILLOW = True
+except ImportError:
+    HAS_PILLOW = False
+try:
+    import cv2  # noqa: F401
+    HAS_OPENCV = True
+except ImportError:
+    HAS_OPENCV = False
+try:
+    import pandas as pd  # noqa: F401
+    HAS_PANDAS = True
+except ImportError:
+    HAS_PANDAS = False
+try:
+    from pptx import Presentation  # noqa: F401
+    HAS_PPTX = True
+except ImportError:
+    HAS_PPTX = False
+try:
+    from faster_whisper import WhisperModel  # noqa: F401
+    HAS_WHISPER = True
+except ImportError:
+    HAS_WHISPER = False
 
 from config import Config
 from logger import get_logger
@@ -81,7 +102,7 @@ def extract_text_pdf(path: Path, max_chars: int = Config.TEXT_PREVIEW_CHARS) -> 
     if not HAS_PYMUPDF:
         log.debug(f"PyMuPDF not available: {path.name}")
         return ""
-    
+
     try:
         doc = fitz.open(str(path))
         text = ""
@@ -92,11 +113,11 @@ def extract_text_pdf(path: Path, max_chars: int = Config.TEXT_PREVIEW_CHARS) -> 
                     break
         finally:
             doc.close()
-        
+
         text = re.sub(r"\s+", " ", text).strip()[:max_chars]
         log.debug(f"Extracted {len(text)} chars from PDF: {path.name}")
         return text
-    
+
     except Exception as e:
         log.warning(f"PDF extraction failed for {path.name}: {e}")
         return ""
@@ -108,7 +129,7 @@ def extract_text_docx(path: Path, max_chars: int = Config.TEXT_PREVIEW_CHARS) ->
     if not HAS_DOCX:
         log.debug(f"python-docx not available: {path.name}")
         return ""
-    
+
     try:
         doc = DocxDocument(str(path))
         text = " ".join(p.text for p in doc.paragraphs if p.text.strip())
@@ -127,13 +148,13 @@ def extract_text_plain(path: Path, max_chars: int = Config.TEXT_PREVIEW_CHARS) -
         try:
             with open(path, "r", encoding=encoding, errors="ignore") as f:
                 text = f.read(max_chars)
-            
+
             text = re.sub(r"\s+", " ", text).strip()
             log.debug(f"Extracted {len(text)} chars from {path.name}")
             return text
         except Exception:
             continue
-    
+
     log.warning(f"Could not extract text from {path.name}")
     return ""
 
@@ -144,7 +165,7 @@ def extract_text_pptx(path: Path, max_chars: int = Config.TEXT_PREVIEW_CHARS) ->
     if not HAS_PPTX:
         log.debug(f"python-pptx not available: {path.name}")
         return ""
-    
+
     try:
         prs = Presentation(str(path))
         text = []
@@ -152,7 +173,7 @@ def extract_text_pptx(path: Path, max_chars: int = Config.TEXT_PREVIEW_CHARS) ->
             for shape in slide.shapes:
                 if hasattr(shape, "text") and shape.text.strip():
                     text.append(shape.text)
-        
+
         full_text = " ".join(text)
         full_text = re.sub(r"\s+", " ", full_text).strip()[:max_chars]
         log.debug(f"Extracted {len(full_text)} chars from PPTX: {path.name}")
@@ -172,7 +193,7 @@ def extract_text(path: Path, ext: str) -> str:
         return extract_text_pptx(path)
     elif ext in (".txt", ".md", ".tex", ".rst"):
         return extract_text_plain(path)
-    
+
     return ""
 
 
@@ -194,34 +215,34 @@ def extract_video_frames(video_path: Path, num_frames: int = 3) -> List[str]:
     if not HAS_OPENCV:
         log.debug(f"OpenCV not available: {video_path.name}")
         return []
-    
+
     frames_b64 = []
     try:
         cap = cv2.VideoCapture(str(video_path))
         total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-        
+
         if total_frames <= 0:
             log.warning(f"Video has no frames: {video_path.name}")
             cap.release()
             return []
-        
+
         positions = [0.2, 0.5, 0.8]
         for pos in positions:
             frame_idx = int(total_frames * pos)
             cap.set(cv2.CAP_PROP_POS_FRAMES, frame_idx)
             success, frame = cap.read()
-            
+
             if success:
                 frame = cv2.resize(frame, (512, 512), interpolation=cv2.INTER_AREA)
                 _, buffer = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
                 frames_b64.append(base64.b64encode(buffer).decode('utf-8'))
-        
+
         cap.release()
         log.debug(f"Extracted {len(frames_b64)} frames from video: {video_path.name}")
-    
+
     except Exception as e:
         log.warning(f"Video extraction failed for {video_path.name}: {e}")
-    
+
     return frames_b64
 
 
@@ -233,22 +254,22 @@ _whisper_lock = threading.Lock()
 def transcribe_audio(path: Path, duration_limit: int = 60) -> str:
     """Transcribe audio file using Faster-Whisper."""
     global _whisper_model
-    
+
     if not HAS_WHISPER:
         log.debug(f"Faster-Whisper not available: {path.name}")
         return ""
-    
+
     try:
         with _whisper_lock:
             if _whisper_model is None:
                 log.info("Loading Whisper model...")
                 _whisper_model = WhisperModel(Config.WHISPER_MODEL, device="cpu", compute_type="int8")
-        
+
         segments, _ = _whisper_model.transcribe(str(path), duration=duration_limit)
         text = " ".join([segment.text for segment in segments]).strip()
         log.debug(f"Transcribed {len(text)} chars from audio: {path.name}")
         return text
-    
+
     except Exception as e:
         log.warning(f"Audio transcription failed for {path.name}: {e}")
         return ""
@@ -259,7 +280,7 @@ def analyze_data_file(path: Path) -> str:
     if not HAS_PANDAS:
         log.debug(f"Pandas not available: {path.name}")
         return f"Data file: {path.suffix}"
-    
+
     ext = path.suffix.lower()
     try:
         if ext == ".csv":
@@ -274,13 +295,13 @@ def analyze_data_file(path: Path) -> str:
             df = pd.DataFrame(data if isinstance(data, list) else [data]).head(5)
         else:
             return f"Data file: {ext}"
-        
+
         cols = list(df.columns)
         preview = df.to_string(index=False, max_rows=2, max_cols=5)
         result = f"Columns: {', '.join(cols[:15])}\nPreview:\n{preview}"
         log.debug(f"Analyzed data structure for {path.name}")
         return result
-    
+
     except Exception as e:
         log.warning(f"Data analysis failed for {path.name}: {e}")
         return f"Data file: {ext}"
@@ -303,10 +324,10 @@ def call_ollama(
         "format": "json",
         "options": {"temperature": 0.1}
     }
-    
+
     if images:
         payload["images"] = images
-    
+
     try:
         log.debug(f"Calling Ollama with model {payload['model']}...")
         response = requests.post(
@@ -315,23 +336,23 @@ def call_ollama(
             timeout=timeout
         )
         response.raise_for_status()
-        
+
         resp_text = response.json().get("response", "{}")
         resp_text = resp_text.strip()
-        
+
         # Clean up JSON markers
         for marker in ("```json", "```"):
             if resp_text.startswith(marker):
                 resp_text = resp_text[len(marker):]
             if resp_text.endswith("```"):
                 resp_text = resp_text[:-3]
-        
+
         result = json.loads(resp_text.strip())
         log.debug("Ollama call succeeded")
         return result
-    
+
     except json.JSONDecodeError as e:
-        log.error(f"Ollama returned invalid JSON: {resp_text[:100]}")
+        log.error(f"Ollama returned invalid JSON ({e}): {resp_text[:100]}")
         return None
     except requests.RequestException as e:
         log.error(f"Ollama API call failed: {e}")
@@ -400,11 +421,11 @@ def classify_row(
     path = Path(row['path'])
     ext = path.suffix.lower()
     filename = path.name
-    
+
     # Initialize defaults
     row['intelligence_level'] = "basic"
     row['classifier'] = "rule"
-    
+
     # Check cache
     cache_key = f"{row['path']}::{row.get('md5_hash', '')}"
     if cache_key in cache:
@@ -413,9 +434,9 @@ def classify_row(
         row['classifier'] = "cached"
         log.debug(f"Cache hit for {filename}")
         return row
-    
+
     result = None
-    
+
     try:
         # Classify based on file type
         if ext in DOC_EXTS and path.exists():
@@ -427,7 +448,7 @@ def classify_row(
                         model=model
                     )
                     row['intelligence_level'] = "text-analysis"
-        
+
         elif ext in IMAGE_EXTS and path.exists() and vision_available:
             with ProfileSection("vision_classification"):
                 img_b64 = encode_image(path)
@@ -437,7 +458,7 @@ def classify_row(
                         images=[img_b64]
                     )
                     row['intelligence_level'] = "vision-analysis"
-        
+
         elif ext in DATA_EXTS and path.exists():
             with ProfileSection("data_classification"):
                 struct = analyze_data_file(path)
@@ -446,7 +467,7 @@ def classify_row(
                     model=model
                 )
                 row['intelligence_level'] = "data-analysis"
-        
+
         elif ext in AUDIO_EXTS and path.exists():
             with ProfileSection("audio_classification"):
                 transcript = transcribe_audio(path)
@@ -456,7 +477,7 @@ def classify_row(
                         model=model
                     )
                     row['intelligence_level'] = "audio-analysis"
-        
+
         elif ext in VIDEO_EXTS and path.exists() and vision_available:
             with ProfileSection("video_classification"):
                 frames_b64 = extract_video_frames(path)
@@ -466,7 +487,7 @@ def classify_row(
                         images=frames_b64
                     )
                     row['intelligence_level'] = "video-analysis"
-        
+
         # Update row with results
         if result:
             row["category"] = result.get("category", "Other")
@@ -475,7 +496,7 @@ def classify_row(
             row["tags"] = ", ".join(tags) if isinstance(tags, list) else str(tags)
             row["summary"] = result.get("summary", "")
             row["classifier"] = "llm-live"
-            
+
             # Cache the result
             if cache_lock:
                 with cache_lock:
@@ -492,11 +513,11 @@ def classify_row(
                     "tags": row["tags"],
                     "summary": row["summary"],
                 }
-    
+
     except Exception as e:
         log.error(f"Classification failed for {filename}: {e}")
         row['classifier'] = "error"
-    
+
     return row
 
 
@@ -514,7 +535,7 @@ def check_vision_availability(model: str) -> bool:
         available = model in model_names
         log.info(f"Vision model '{model}' available: {available}")
         return available
-    
+
     except Exception as e:
         log.warning(f"Could not check vision model: {e}")
         return False
@@ -531,7 +552,7 @@ def main() -> None:
   python file_classifier_v2.py inventory_20250525_120000.csv
   python file_classifier_v2.py inventory.csv --model qwen2.5:7b --workers 4"""
     )
-    
+
     parser.add_argument("inventory", help="Path to inventory CSV file")
     parser.add_argument("--model", default=Config.OLLAMA_MODEL, help="Text LLM model name")
     parser.add_argument("--vision", default=Config.OLLAMA_VISION_MODEL, help="Vision model name")
@@ -539,50 +560,50 @@ def main() -> None:
     parser.add_argument("--workers", type=int, default=1, help="Number of worker threads")
     parser.add_argument("--log-level", default="INFO", choices=["DEBUG", "INFO", "WARNING", "ERROR"])
     parser.add_argument("--log-format", default="json", choices=["json", "text"])
-    
+
     args = parser.parse_args()
-    
+
     # Setup logging
     from logger import setup_global_logger
     setup_global_logger(args.log_level, args.log_format)
-    
+
     log.info(f"KERNEL Classifier v{VERSION} started", extra={
         "model": args.model,
         "vision_model": args.vision,
         "workers": args.workers,
     })
-    
+
     # Validate inventory file
     inv_path = Path(args.inventory)
     if not inv_path.exists():
         log.error(f"Inventory file not found: {inv_path}")
         return
-    
+
     log.info(f"Reading inventory: {inv_path}")
-    
+
     try:
         with open(inv_path, "r", encoding="utf-8") as f:
             reader = csv.DictReader(f)
             if not reader.fieldnames:
                 log.error("Inventory CSV has no headers")
                 return
-            
+
             rows = list(reader)
-    
+
     except Exception as e:
         log.error(f"Failed to read inventory: {e}")
         return
-    
+
     if not rows:
         log.error("Inventory CSV is empty")
         return
-    
+
     log.info(f"Loaded {len(rows)} files from inventory")
-    
+
     # Load cache
     cache_path = Config.CACHE_DIR / "llm_cache_v2.json"
     cache: Dict[str, Any] = {}
-    
+
     try:
         if cache_path.exists():
             cache = read_json(cache_path)
@@ -592,7 +613,7 @@ def main() -> None:
     except Exception as e:
         log.warning(f"Failed to load cache: {e}")
         cache = {}
-    
+
     # Check Ollama
     log.info("Checking Ollama availability...")
     try:
@@ -605,82 +626,82 @@ def main() -> None:
     except Exception as e:
         log.error(f"Ollama not available: {e}")
         return
-    
+
     # Check vision model
     vision_ready = check_vision_availability(args.vision)
     if not vision_ready:
         log.warning(f"Vision model '{args.vision}' not available")
     else:
         log.info(f"✓ Vision model '{args.vision}' is available")
-    
+
     # Prepare output columns
     out_cols = list(rows[0].keys()) + [c for c in NEW_COLUMNS if c not in rows[0]]
-    
+
     # Process files
     log.info(f"Starting classification with {args.workers} worker(s)...")
-    
+
     cache_lock = threading.Lock()
     processed_count = 0
     error_count = 0
     cache_hits = 0
-    
+
     def process_row_wrapper(row: Dict[str, Any]) -> Dict[str, Any]:
         nonlocal cache_hits
         result = classify_row(row, cache, vision_ready, args.model, cache_lock)
         if result.get('classifier') == 'cached':
             cache_hits += 1
         return result
-    
+
     try:
         with ThreadPoolExecutor(max_workers=args.workers) as executor:
             futures = [executor.submit(process_row_wrapper, row.copy()) for row in rows]
-            
-            for i, future in enumerate(tqdm(concurrent.futures.as_completed(futures), 
+
+            for i, future in enumerate(tqdm(concurrent.futures.as_completed(futures),
                                            total=len(rows), desc="Classifying")):
                 try:
                     result = future.result()
                     rows[i] = result
                     processed_count += 1
-                    
+
                     # Save cache periodically
                     if processed_count % max(1, len(rows) // 10) == 0:
                         with cache_lock:
                             Config.CACHE_DIR.mkdir(parents=True, exist_ok=True)
                             write_json(cache_path, cache)
                             log.debug(f"Cache saved ({len(cache)} entries)")
-                
+
                 except Exception as e:
                     log.error(f"Error processing file: {e}")
                     error_count += 1
-    
+
     except KeyboardInterrupt:
         log.warning("Interrupted by user")
         return
     except Exception as e:
         log.error(f"Fatal error: {e}")
         return
-    
+
     # Final cache save
     Config.CACHE_DIR.mkdir(parents=True, exist_ok=True)
     write_json(cache_path, cache)
     log.info(f"Cache saved with {len(cache)} entries")
-    
+
     # Write output
     out_path = Path(args.output or f"classified_v2_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv")
-    
+
     try:
         with open(out_path, "w", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(f, fieldnames=out_cols, extrasaction="ignore")
             writer.writeheader()
             writer.writerows(rows)
-        
+
         log.info(f"Classification complete: {out_path}")
         log.info(f"Summary: {len(rows)} total, {cache_hits} cached, {error_count} errors")
-    
+
     except Exception as e:
         log.error(f"Failed to write output CSV: {e}")
         return
-    
+
     # Performance metrics
     metrics = get_metrics()
     log.info("Performance report:")

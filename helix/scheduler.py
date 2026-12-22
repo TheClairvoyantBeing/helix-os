@@ -33,7 +33,7 @@ class Scheduler:
             try:
                 await self._task
             except asyncio.CancelledError:
-                pass
+                logger.debug("Scheduler background loop cancelled.")
         logger.info("Scheduler stopped.")
 
     async def _loop(self) -> None:

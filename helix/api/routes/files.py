@@ -18,8 +18,8 @@ from helix.db.schema import get_session
 from helix.agents.chat_engine import chat_engine
 from helix.config import config
 from helix.event_bus import bus, FileQueued
+from helix.ingest.watcher import _detect_mime
 import hashlib
-import magic
 
 router = APIRouter()
 
@@ -86,6 +86,9 @@ async def search(body: SearchRequest) -> FileListResponse:
 
 
 MAX_UPLOAD_SIZE_BYTES = 100 * 1024 * 1024  # 100 MiB upload cap
+UPLOAD_CHUNK_SIZE_BYTES = 1024 * 1024  # 1 MiB streaming chunk
+MAX_UPLOAD_CHUNKS = (MAX_UPLOAD_SIZE_BYTES + UPLOAD_CHUNK_SIZE_BYTES - 1) // UPLOAD_CHUNK_SIZE_BYTES
+_UPLOAD_FILE_PARAM = File(...)
 
 
 def _sanitize_upload_filename(filename: str | None) -> str:
@@ -100,7 +103,7 @@ def _sanitize_upload_filename(filename: str | None) -> str:
 
 
 @router.post("/upload", response_model=EmptyDataResponse)
-async def upload_file(file: UploadFile = File(...)) -> EmptyDataResponse:
+async def upload_file(file: UploadFile = _UPLOAD_FILE_PARAM) -> EmptyDataResponse:
     """Uploads a file to the primary vault directory and queues it for ingestion."""
     if not config.vault.root_dirs:
         raise HTTPException(status_code=500, detail="No vault directories configured")
@@ -121,8 +124,12 @@ async def upload_file(file: UploadFile = File(...)) -> EmptyDataResponse:
     try:
         sha256 = hashlib.sha256()
         total_bytes = 0
-        with tempfile.SpooledTemporaryFile(max_size=1024 * 1024) as staged:
-            while content := await file.read(1024 * 1024):  # 1MB chunks
+        chunk_count = 0
+        with tempfile.SpooledTemporaryFile(max_size=UPLOAD_CHUNK_SIZE_BYTES) as staged:
+            while content := await file.read(UPLOAD_CHUNK_SIZE_BYTES):
+                chunk_count += 1
+                if chunk_count > MAX_UPLOAD_CHUNKS:
+                    raise HTTPException(status_code=413, detail="Uploaded file exceeds maximum chunk limit")
                 total_bytes += len(content)
                 if total_bytes > max_bytes:
                     raise HTTPException(status_code=413, detail="Uploaded file exceeds maximum allowed size")
@@ -130,18 +137,16 @@ async def upload_file(file: UploadFile = File(...)) -> EmptyDataResponse:
                 staged.write(content)
 
             staged.seek(0)
+            written_chunks = 0
             async with aiofiles.open(file_path, "wb") as out_file:
-                while chunk := staged.read(1024 * 1024):
+                while chunk := staged.read(UPLOAD_CHUNK_SIZE_BYTES):
+                    written_chunks += 1
+                    if written_chunks > MAX_UPLOAD_CHUNKS:
+                        raise HTTPException(status_code=413, detail="Uploaded file exceeds maximum chunk limit")
                     await out_file.write(chunk)
 
         file_hash = sha256.hexdigest()
-
-        try:
-            mime_type = magic.from_file(str(file_path), mime=True)
-        except Exception:
-            import mimetypes
-            mime_type, _ = mimetypes.guess_type(str(file_path))
-            mime_type = mime_type or "application/octet-stream"
+        mime_type = _detect_mime(file_path)
 
         bus.publish(FileQueued(path=str(file_path), file_hash=file_hash, mime_type=mime_type))
 
@@ -149,4 +154,4 @@ async def upload_file(file: UploadFile = File(...)) -> EmptyDataResponse:
     except HTTPException:
         raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to upload file: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Failed to upload file: {str(e)}") from e

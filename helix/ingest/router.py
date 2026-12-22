@@ -27,7 +27,7 @@ class FileRouter:
                 processor = processor_cls()
                 if processor.can_handle(mime_type, extension):
                     return processor_cls
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Processor %s failed can_handle check: %s", processor_cls.__name__, exc)
 
         return None
