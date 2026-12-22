@@ -19,7 +19,7 @@ tqdm==4.66.1              # Progress bars
 pydantic==2.5.0           # Data validation
 
 # ─── Development & Documentation ────────────────────────────────────────
-pytest==7.4.3             # Testing framework
+pytest==9.0.3             # Testing framework
 black==23.12.0            # Code formatting
 ruff==0.1.7               # Fast linter
 mypy==1.7.0               # Type checking
