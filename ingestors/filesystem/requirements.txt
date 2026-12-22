@@ -15,7 +15,7 @@ chromadb==0.4.14          # Vector database for semantic search
 
 # ─── Utilities ──────────────────────────────────────────────────────────
 requests==2.31.0          # HTTP requests (Ollama API)
-tqdm==4.66.1              # Progress bars
+tqdm==4.66.3              # Progress bars
 pydantic==2.5.0           # Data validation
 
 # ─── Development & Documentation ────────────────────────────────────────
